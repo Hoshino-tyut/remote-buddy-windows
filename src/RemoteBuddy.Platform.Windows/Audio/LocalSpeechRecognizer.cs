@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using RemoteBuddy.Core.Bluetooth;
@@ -423,31 +424,66 @@ public sealed class LocalSpeechRecognizer : IDisposable
     }
 
     /// <summary>
-    /// 清理识别结果里的两类噪声，让上屏文字符合中文排版习惯。
+    /// 把识别结果整理成适合直接上屏的形态。
     ///
-    /// 一、中文标点后面的多余空格。模型输出的英文按空格分词，
-    ///     中文标点却也常被带上一个空格（「是的， 我们」）。这种空格在
-    ///     中文里完全没有意义，上屏后看着像打字没对齐。
+    /// 这个模型是中文优先的，输出里带了三处「中文模式」的痕迹，直接上屏很难看：
     ///
-    /// 二、句末的句号。语音输入的典型用法是「说一句话然后回车发出去」，
-    ///     句号留在末尾是多余的噪声；而且句号会占掉一次自动回车的语义。
-    ///     问号、叹号保留 —— 它们承载语气，删掉会改变意思。
+    /// 一、空格按中文习惯撒。sherpa 把词首标记「▁」翻成空格，于是英文被拆开后
+    ///     每个片段之间都有空格（实测「合并到 M C P 的一个服务」），中文与英文之间
+    ///     也塞着空格（实测「那个 wifi 好像」）。上屏规则：
+    ///       · 英文片段之间不用空格，改用半角逗号分隔（today,is,a,good,day）；
+    ///       · 连续三个以上的单字母视作一个缩写词，直接拼起来（M C P → MCP）；
+    ///       · 中文与英文之间不加任何分隔（那个wifi好像）。
     ///
-    /// 只动标点，不碰任何实际文字内容；英文单词之间的空格一律保留。
+    /// 二、数字用汉字读法（「八幺幺八」「一百二十三」）。上屏改用阿拉伯数字，
+    ///     但只动「像编号或数值」的串，避免误伤普通词语：
+    ///       · 带位值单位（十百千万亿）的，四字以上才转；
+    ///       · 逐位读法（幺、二零二六）的，三字以上才转；
+    ///       · 于是「礼拜二」「第一种」「十四五」「十有八九」都不会被改。
+    ///
+    /// 三、中文标点后面多余的半角空格，以及句末的句号。句号留在末尾是多余噪声；
+    ///     问号与叹号承载语气，保留。
     /// </summary>
     internal static string NormalizeRecognizedText(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
 
+        IReadOnlyList<TextAtom> atoms = SplitAtoms(raw.Trim());
+
         var sb = new StringBuilder(raw.Length);
-        foreach (char c in raw)
+        int index = 0;
+        while (index < atoms.Count)
         {
-            // 前面刚写过一个中文标点时，紧跟的空格直接吃掉。
-            if (c == ' ' && sb.Length > 0 && IsChinesePunctuation(sb[^1])) continue;
-            sb.Append(c);
+            TextAtom atom = atoms[index];
+
+            if (atom.Kind == TextAtomKind.Latin)
+            {
+                // 收集被空白串起来的英文片段，整串交给同一套规则决定分隔方式。
+                var words = new List<string> { atom.Text };
+                int next = index + 1;
+                while (next + 1 < atoms.Count
+                       && atoms[next].Kind == TextAtomKind.Whitespace
+                       && atoms[next + 1].Kind == TextAtomKind.Latin)
+                {
+                    words.Add(atoms[next + 1].Text);
+                    next += 2;
+                }
+
+                AppendLatinRun(sb, words);
+                index = next;
+                continue;
+            }
+
+            // 空白只剩两种下场：被拉丁组内部消化，或者在这里直接丢掉。
+            if (atom.Kind != TextAtomKind.Whitespace)
+            {
+                sb.Append(atom.Text);
+            }
+
+            index++;
         }
 
-        string text = sb.ToString().Trim();
+        string text = sb.ToString();
 
         // 句末句号只删一次，且只删紧贴末尾的那一个。
         // 省略号（……）由两个「…」组成，不在此列 —— 它不是句号。
@@ -456,10 +492,221 @@ public sealed class LocalSpeechRecognizer : IDisposable
         return text;
     }
 
-    /// <summary>判断是否为中文全角标点。</summary>
-    private static bool IsChinesePunctuation(char c) => c is
-        '，' or '。' or '？' or '！' or '、' or '；' or '：' or
-        '“' or '”' or '‘' or '’' or '（' or '）' or '《' or '》';
+    /// <summary>
+    /// 输出一串被空白隔开的英文片段。
+    ///
+    /// 单个片段原样输出；连续三个以上的单字母视作一个缩写词直接拼起来；
+    /// 其余情况用半角逗号连接 —— 中文语境里英文词之间的空格最像「打字没对齐」。
+    /// </summary>
+    private static void AppendLatinRun(StringBuilder sb, IReadOnlyList<string> words)
+    {
+        if (words.Count == 1)
+        {
+            sb.Append(words[0]);
+            return;
+        }
+
+        bool isAcronym = words.Count >= 3
+            && words.All(word => word.Length == 1 && char.IsAsciiLetter(word[0]));
+
+        for (int i = 0; i < words.Count; i++)
+        {
+            if (i > 0 && !isAcronym) sb.Append(',');
+            sb.Append(words[i]);
+        }
+    }
+
+    private enum TextAtomKind
+    {
+        Latin,
+        Cjk,
+        Other,
+        Whitespace,
+    }
+
+    private readonly record struct TextAtom(TextAtomKind Kind, string Text);
+
+    /// <summary>
+    /// 把文本切成「拉丁片段 / 中日韩字 / 其他符号 / 空白」四类原子。
+    /// 汉字片段在这里顺手做一遍数字读法转换。
+    /// </summary>
+    private static IReadOnlyList<TextAtom> SplitAtoms(string raw)
+    {
+        var atoms = new List<TextAtom>(raw.Length);
+        int index = 0;
+
+        while (index < raw.Length)
+        {
+            char c = raw[index];
+            int start = index;
+
+            if (char.IsWhiteSpace(c))
+            {
+                while (index < raw.Length && char.IsWhiteSpace(raw[index])) index++;
+                atoms.Add(new TextAtom(TextAtomKind.Whitespace, raw[start..index]));
+            }
+            else if (IsLatinChar(c))
+            {
+                while (index < raw.Length && IsLatinChar(raw[index])) index++;
+                atoms.Add(new TextAtom(TextAtomKind.Latin, raw[start..index]));
+            }
+            else if (IsCjkChar(c))
+            {
+                while (index < raw.Length && IsCjkChar(raw[index])) index++;
+                atoms.Add(new TextAtom(TextAtomKind.Cjk, ConvertChineseNumerals(raw[start..index])));
+            }
+            else
+            {
+                while (index < raw.Length
+                       && !char.IsWhiteSpace(raw[index])
+                       && !IsLatinChar(raw[index])
+                       && !IsCjkChar(raw[index])) index++;
+                atoms.Add(new TextAtom(TextAtomKind.Other, raw[start..index]));
+            }
+        }
+
+        return atoms;
+    }
+
+    /// <summary>拉丁字母与 ASCII 数字算一类，分词时整体看待。</summary>
+    private static bool IsLatinChar(char c) => char.IsAsciiLetter(c) || char.IsAsciiDigit(c);
+
+    /// <summary>汉字、假名与兼容字形。</summary>
+    private static bool IsCjkChar(char c) => c is
+        (>= '\u3400' and <= '\u4DBF')
+        or (>= '\u4E00' and <= '\u9FFF')
+        or (>= '\u3040' and <= '\u30FF')
+        or (>= '\uF900' and <= '\uFAFF');
+
+    /// <summary>
+    /// 把汉字片段里的数字读法换成阿拉伯数字，非数字部分原样保留。
+    /// 判定规则见 <see cref="TryConvertNumeralSegment"/>。
+    /// </summary>
+    private static string ConvertChineseNumerals(string run)
+    {
+        var sb = new StringBuilder(run.Length);
+        int index = 0;
+
+        while (index < run.Length)
+        {
+            if (!IsChineseNumeral(run[index]))
+            {
+                sb.Append(run[index]);
+                index++;
+                continue;
+            }
+
+            int start = index;
+            while (index < run.Length && IsChineseNumeral(run[index])) index++;
+
+            string segment = run[start..index];
+            sb.Append(TryConvertNumeralSegment(segment) ?? segment);
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// 尝试把一段数字汉字转成阿拉伯数字。拿不准就返回 null，保持原样。
+    ///
+    /// 两档规则，都是为了不误伤普通词语：
+    /// · 带位值单位（十百千万亿）的读法歧义大（「一百五」既可能指 150 也可能指 105），
+    ///   只转四字以上；「十四五」「十有八九」因此保持原样。
+    /// · 逐位读法（幺、二零二六）歧义小，但至少三字才当编号，
+    ///   否则「礼拜二」「第一种」都会被改成数字。
+    /// </summary>
+    private static string? TryConvertNumeralSegment(string segment)
+    {
+        bool hasPlaceUnit = segment.Any(c => c is '十' or '百' or '千' or '万' or '亿');
+
+        if (hasPlaceUnit)
+        {
+            if (segment.Length < 4) return null;
+            long value = ParsePlaceValueNumber(segment);
+            return value < 0 ? null : value.ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (segment.Length < 3) return null;
+
+        var digits = new StringBuilder(segment.Length);
+        foreach (char c in segment)
+        {
+            int digit = ChineseDigitValue(c);
+            if (digit < 0) return null;
+            digits.Append((char)('0' + digit));
+        }
+
+        return digits.ToString();
+    }
+
+    /// <summary>按位值读法解析（一百二十三、一万二千）。失败返回 -1。</summary>
+    private static long ParsePlaceValueNumber(string segment)
+    {
+        long total = 0;     // 「万」「亿」以上已累计的部分
+        long section = 0;   // 当前「万」以内的段
+        long current = 0;   // 等待乘单位的数字
+
+        foreach (char c in segment)
+        {
+            int digit = ChineseDigitValue(c);
+            if (digit >= 0)
+            {
+                current = digit;
+                continue;
+            }
+
+            switch (c)
+            {
+                case '十':
+                    section += (current == 0 ? 1 : current) * 10;
+                    current = 0;
+                    break;
+                case '百':
+                    section += (current == 0 ? 1 : current) * 100;
+                    current = 0;
+                    break;
+                case '千':
+                    section += (current == 0 ? 1 : current) * 1000;
+                    current = 0;
+                    break;
+                case '万':
+                    total += (section + current) * 10_000;
+                    section = 0;
+                    current = 0;
+                    break;
+                case '亿':
+                    total = (total + section + current) * 100_000_000;
+                    section = 0;
+                    current = 0;
+                    break;
+                default:
+                    return -1;
+            }
+        }
+
+        return total + section + current;
+    }
+
+    /// <summary>是否属于数字汉字（含读法里的「幺」与「两」）。</summary>
+    private static bool IsChineseNumeral(char c) => c is
+        '零' or '〇' or '一' or '幺' or '二' or '两' or '三' or '四' or
+        '五' or '六' or '七' or '八' or '九' or '十' or '百' or '千' or '万' or '亿';
+
+    /// <summary>单个数字汉字的数值；不是数字时返回 -1。</summary>
+    private static int ChineseDigitValue(char c) => c switch
+    {
+        '零' or '〇' => 0,
+        '一' or '幺' => 1,
+        '二' or '两' => 2,
+        '三' => 3,
+        '四' => 4,
+        '五' => 5,
+        '六' => 6,
+        '七' => 7,
+        '八' => 8,
+        '九' => 9,
+        _ => -1,
+    };
 
     /// <summary>
     /// 累积音频后立即识别，不清空缓冲之外的状态。用于调试与测试。

@@ -36,10 +36,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // 本地语音输入服务。为空时走原有的快捷键注入路径；注入后识别结果直接上屏并回车。
     private LocalVoiceInputService? _localVoiceInput;
 
-    // 连续语音的停顿判定器，只在会话进行中且开关打开时非空。
-    private VoiceSegmentationTracker? _voiceSegmenter;
-    private int _voiceSegmentBusy;
-
     // 「引擎还没加载完就按了语音键」每次进程只记一次：这是启动窗口的问题，
     // 记多了对诊断没有新信息，只会把日志刷满。
     private bool _voiceEngineMissingLogged;
@@ -137,6 +133,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private bool _etwSourceUpdateFailed;
     private volatile bool _etwPacketEventSeen;
     private bool _isEtwStreamSilent;
+    // 一段静默里只就地重登记一次提供者；重建会话或驱动重载后才会重新给机会。
+    private bool _etwSelfHealAttempted;
+    // 本次运行里是否已经点过「重启蓝牙」—— 决定横幅能不能继续承诺这个动作。
+    private bool _etwAdapterRestartAttempted;
     private int _probeRetryCompletedGeneration;
     internal Func<EtwButtonSource[], Task<bool>>? StartEtwCaptureForTest { get; set; }
     internal Func<EtwButtonSource[], Task<bool>>? UpdateEtwSourcesForTest { get; set; }
@@ -346,6 +346,15 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private WarningKind _activeWarningKind;
     private bool _isRestartingBluetoothAdapter;
 
+    /// <summary>「参数刚写入就自动循环适配器」只做一次，进程内有效。</summary>
+    private int _bthPortAutoCycleStarted;
+
+    /// <summary>
+    /// 自动循环适配器前的等待。启动阶段蓝牙连接和 ETW 会话都在建，
+    /// 立刻循环会把它们全打断，用户看到的是「装完就掉线」。
+    /// </summary>
+    internal TimeSpan BthPortAutoCycleDelay { get; set; } = TimeSpan.FromSeconds(6);
+
     public string EtwIndicatorText => EtwCaptureStatus switch
     {
         EtwCaptureStatus.RunningInProcess or EtwCaptureStatus.RunningElevatedWorker when _isEtwStreamSilent => "按键捕获：没收到按键",
@@ -474,8 +483,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public event Action? VoiceHudRecognizing;
     public event Action<VoiceInputResult>? VoiceHudSessionEnded;
     public event Action<float>? VoiceHudLevelChanged;
-    /// <summary>连续语音里刚上屏一段，浮层据此把秒数从 0 重新数。</summary>
-    public event Action? VoiceHudSegmentSent;
     public event Action<RemoteModelType?, CommonPhraseStore>? RequestToggleCommonPhraseOverlay;
     public event Action? RequestCloseCommonPhraseOverlay;
     public event Action? RequestActivateMainWindow;
@@ -609,6 +616,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
     internal void SimulateEtwStatusForTest(EtwCaptureStatus status) => OnEtwStatusChanged(status);
     internal void SimulateEtwPacketEventSeenForTest() => OnEtwPacketEventSeen();
 
+    /// <summary>测试用：把某个地址判成「确认有 BLE 流量、但一条 402 都没来」。</summary>
+    internal void SimulateEtwStreamSilenceForTest(ulong address) =>
+        ReportEtwStreamSilence(Volatile.Read(ref _buttonSourceGeneration), [address]);
+
     [RelayCommand]
     public void DismissWarningBanner()
     {
@@ -649,6 +660,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         if (_isRestartingBluetoothAdapter) return;
         _isRestartingBluetoothAdapter = true;
+        _etwAdapterRestartAttempted = true;
         _activeWarningKind = WarningKind.TruncatedInput;
         WarningBannerMessage = "正在重启电脑的蓝牙，让设置生效，稍等一下…";
         WarningBannerActionText = string.Empty;
@@ -668,6 +680,10 @@ public partial class MainViewModel : ObservableObject, IDisposable
             // 重探还会顺带重新挂上 BthPort 的 ETW 会话。
             if (success)
             {
+                // 适配器刚被重启过，BthPort 驱动那边把提供者的启用状态丢了也不一定 ——
+                // 就地补登记一次，比等用户发现按键又废了再回来点按钮要好。
+                _etwSelfHealAttempted = true;
+                _chromecastButtonReceiver.ReenableProvider();
                 ClearEtwStreamSilentState(dismissWarningBanner: true);
                 RefreshInputSources(forceRetry: true);
             }
@@ -677,6 +693,72 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (_activeWarningKind != WarningKind.TruncatedInput) return;
             WarningBannerMessage = $"蓝牙没重启成功：{ex.Message}";
             WarningBannerActionText = "重启蓝牙";
+        }
+        finally
+        {
+            _isRestartingBluetoothAdapter = false;
+        }
+    }
+
+    /// <summary>
+    /// 本次进程刚把 BthPort 参数写进注册表时，自动循环一次蓝牙适配器。
+    ///
+    /// 这几个参数（是否记录敏感数据、ETW 单条上限等）只由 BthPort.sys 在适配器初始化时读取，
+    /// 运行中写入不会生效。卸载收尾会把它们删掉（安全考虑），重装后程序补写，
+    /// 但驱动已经在跑，于是本次开机普通按键全程收不到 —— 而语音键走 BLE GATT，
+    /// 不经过这条链路，所以只有它正常。这就是「重装后其他按键失灵、必须重启电脑」的成因。
+    ///
+    /// 有了这一步，「装完必须重启」就降成「装完等几秒自己好」。
+    /// 只在参数确实是本进程补写的时候做，正常启动不会触发。
+    /// </summary>
+    internal async Task AutoCycleAdapterForFreshBthPortParamsAsync()
+    {
+        if (Volatile.Read(ref _bthPortAutoCycleStarted) != 0) return;
+
+        // 先等再判：这条调用在启动流程末尾发出，而参数是在「采集链路启动」时才补写的，
+        // 那边还在后台线程上跑。立刻读会读到 false，一次机会就白费了。
+        if (BthPortAutoCycleDelay > TimeSpan.Zero) await Task.Delay(BthPortAutoCycleDelay);
+
+        // 占位放在判定之前：无论最后做不做，本次进程都不再重复走这条路。
+        if (Interlocked.Exchange(ref _bthPortAutoCycleStarted, 1) == 1) return;
+
+        bool justConfigured = IsBthPortJustConfiguredForTest?.Invoke() ?? BthPortRegistryHelper.JustConfigured;
+        if (!justConfigured) return;
+
+        // 设置向导开着就别动适配器：循环会断开遥控器，正好撞在它的「按键测试」那一步上。
+        // 那一步自带「重启蓝牙」按钮，什么时候按由用户自己定。
+        if (ActiveOnboardingVm is not null) return;
+
+        // 用户正在说话就别抢适配器：循环会断开遥控器，这一句就废了。
+        if (_activeVoiceSession is not null || _isRestartingBluetoothAdapter) return;
+
+        _isRestartingBluetoothAdapter = true;
+        _etwAdapterRestartAttempted = true;
+        try
+        {
+            AppLogger.Info("BthPort 参数是本进程刚写入的，自动循环一次蓝牙适配器让驱动重新加载", "MainViewModel");
+
+            var (success, message) = await EnvironmentVm.RestartBthPortAsync();
+            AppLogger.Info($"自动循环蓝牙适配器：{(success ? "成功" : "失败")}，{message}", "MainViewModel");
+
+            // 自动修复是加分项，做不成必须如实说：此刻普通按键还是收不到，
+            // 用户唯一的出路就是再重启一次蓝牙（或重启电脑），不能让他以为已经好了。
+            if (!success)
+            {
+                _activeWarningKind = WarningKind.TruncatedInput;
+                WarningBannerActionText = IsAdministratorForTest() ? "重启蓝牙" : "以管理员身份重启";
+                WarningBannerMessage = message;
+                return;
+            }
+
+            _etwSelfHealAttempted = true;
+            _chromecastButtonReceiver.ReenableProvider();
+            ClearEtwStreamSilentState(dismissWarningBanner: true);
+            RefreshInputSources(forceRetry: true);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"自动循环蓝牙适配器时出错：{ex.Message}", "MainViewModel");
         }
         finally
         {
@@ -785,6 +867,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             lock (_etwProbeLock)
             {
                 _etwPacketEventSeen = false;
+                _etwSelfHealAttempted = false;
                 _probeRetryCompletedGeneration = 0;
                 _confirmedBleTrafficAddresses.Clear();
                 _boundEtwAddresses.Clear();
@@ -1140,8 +1223,18 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (liveAffected.Length == 0) return;
 
         string addressList = string.Join(", ", liveAffected.Select(a => $"0x{a:X12}"));
+
+        // 先就地自救一次：适配器重启会让驱动重载，提供者「已启用」的状态可能跟着丢掉，
+        // 补登记这一步不用打扰用户，也不该在没试过之前就叫人家重启电脑。
+        bool providerReenabled = false;
+        if (!_etwSelfHealAttempted)
+        {
+            _etwSelfHealAttempted = true;
+            providerReenabled = _chromecastButtonReceiver.ReenableProvider();
+        }
+
         AppLogger.Warn(
-            $"BthPort ETW stream silent after confirmed BLE traffic (event402Seen=False, addresses=[{addressList}], uptimeSeconds={Environment.TickCount64 / 1000}); advising Windows reboot",
+            $"BthPort ETW stream silent after confirmed BLE traffic (event402Seen=False, addresses=[{addressList}], uptimeSeconds={Environment.TickCount64 / 1000}, providerReenabled={providerReenabled}, adapterRestartAttempted={_etwAdapterRestartAttempted})",
             "MainViewModel");
 
         RunOnUi(() =>
@@ -1175,10 +1268,22 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             bool affectsPrimaryButtons = KnownRemotes().Any(d => liveAffected.Contains(d.BluetoothAddress) && d.IsG9N9N);
             _activeWarningKind = WarningKind.EtwSilent;
-            WarningBannerMessage = affectsPrimaryButtons
-                ? "没收到遥控器的按键信号，方向键这类普通按键暂时用不了（说话不受影响）。点下面的「重启蓝牙」一般就能恢复。"
-                : "没收到遥控器的部分按键信号，返回键、音量键这类暂时用不了（说话不受影响）。点下面的「重启蓝牙」一般就能恢复。";
-            WarningBannerActionText = "重启蓝牙";
+            if (_etwAdapterRestartAttempted)
+            {
+                // 重启蓝牙已经试过还不回来：卡住的不是适配器，是 Windows 的蓝牙日志开关 ——
+                // 那条要等下次开机才重新读。再摆一个点了没用的按钮，比不给按钮更糟。
+                WarningBannerMessage = affectsPrimaryButtons
+                    ? "还是没收到遥控器的按键信号。这个开关要重启电脑才重新生效，重启后普通按键就能用（说话一直不受影响）。"
+                    : "还是没收到遥控器的部分按键信号。这个开关要重启电脑才重新生效，重启后普通按键就能用（说话一直不受影响）。";
+                WarningBannerActionText = string.Empty;
+            }
+            else
+            {
+                WarningBannerMessage = affectsPrimaryButtons
+                    ? "没收到遥控器的按键信号，方向键这类普通按键暂时用不了（说话不受影响）。点下面的「重启蓝牙」一般就能恢复。"
+                    : "没收到遥控器的部分按键信号，返回键、音量键这类暂时用不了（说话不受影响）。点下面的「重启蓝牙」一般就能恢复。";
+                WarningBannerActionText = "重启蓝牙";
+            }
         });
     }
 
@@ -1233,7 +1338,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     });
 
     internal void TriggerEtwUnexpectedDisconnectForTest() => OnEtwUnexpectedDisconnect();
-
     private static void RunOnUi(Action action)
     {
         var dispatcher = System.Windows.Application.Current?.Dispatcher;
@@ -1452,10 +1556,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         if (now - last < AudioLevelMinIntervalMs) return;
         Interlocked.Exchange(ref _lastAudioLevelUiTicks, now);
 
-        // 连续语音的停顿判定放在这里：这是每一帧音频电平的必经之路，
-        // 而且必须节流之后再看 —— 未节流的采样密度会把「安静多久」算得忽长忽短。
-        ObserveVoiceSegmentation(level);
-
         if (System.Windows.Application.Current?.Dispatcher != null && !System.Windows.Application.Current.Dispatcher.CheckAccess())
         {
             System.Windows.Application.Current.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, () =>
@@ -1469,53 +1569,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             CurrentAudioLevel = level;
             VoiceHudLevelChanged?.Invoke(level);
         }
-    }
-
-    /// <summary>连续语音：每个电平采样过一遍停顿判定，判到「这段说完了」就切出去识别上屏。</summary>
-    private void ObserveVoiceSegmentation(float level)
-    {
-        if (_voiceSegmenter is not { } segmenter) return;
-        if (_localVoiceInput is not { } voiceInput) return;
-        if (_activeVoiceSession is null) return;
-        if (_configService?.Current.ContinuousVoiceSegmentation != true) return;
-
-        // 上一段还在识别就直接跳过：硬起第二次只会把同一段话切成两半。
-        if (Interlocked.CompareExchange(ref _voiceSegmentBusy, 1, 0) != 0) return;
-
-        if (!segmenter.Observe(level, Environment.TickCount64))
-        {
-            Volatile.Write(ref _voiceSegmentBusy, 0);
-            return;
-        }
-
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                VoiceInputResult result = voiceInput.RecognizeSegment();
-                if (result.HasText)
-                {
-                    AppLogger.Info(
-                        $"连续语音：这一段已上屏，共 {result.Text.Length} 字{(result.EnterSent ? "，已回车" : string.Empty)}：{result.Text}",
-                        "MainViewModel");
-                    // 每段都重新计时：最长时长按「段」算，而不是按整场会话算。
-                    _bluetoothManager.ExtendVoiceSession();
-                    RunOnUi(() =>
-                    {
-                        ActiveOnboardingVm?.CompleteVoiceTrial(result.Text);
-                        VoiceHudSegmentSent?.Invoke();
-                    });
-                }
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Error("连续语音分段识别失败", ex, "MainViewModel");
-            }
-            finally
-            {
-                Volatile.Write(ref _voiceSegmentBusy, 0);
-            }
-        });
     }
 
     private void OnVoiceSessionStarted(ulong address)
@@ -1590,11 +1643,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             {
                 _localVoiceInput.BeginSession(session.TriggerMode);
                 ActiveOnboardingVm?.BeginVoiceTrial();
-
-                // 上一轮残留的「正在说话」状态必须清掉，否则第一次停顿会被算成一段超长的话。
-                if (_voiceSegmenter is null) _voiceSegmenter = new VoiceSegmentationTracker();
-                else _voiceSegmenter.Reset();
-                Volatile.Write(ref _voiceSegmentBusy, 0);
             }
             else if (!_voiceEngineMissingLogged)
             {
@@ -1650,7 +1698,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 MappingVm.IsVoiceActive = false;
                 CurrentAudioLevel = 0f;
                 _activeVoiceSession = null;
-                _voiceSegmenter?.Reset();
                 AppLogger.Info($"语音会话结束：设备=0x{session.DeviceAddress:X12}，触发方式={session.TriggerMode}", "MainViewModel");
 
                 // 松手后一次性识别、上屏，并按配置发送回车。
@@ -2373,6 +2420,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_etwProbeLock)
         {
             _etwPacketEventSeen = false;
+            _etwSelfHealAttempted = false;
             _confirmedBleTrafficAddresses.Clear();
         }
         _bluetoothManager.NotifySystemResume();

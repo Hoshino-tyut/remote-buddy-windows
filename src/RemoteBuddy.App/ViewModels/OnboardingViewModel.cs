@@ -174,7 +174,7 @@ public partial class OnboardingViewModel : ObservableObject, IDisposable
             !IsTestingChromecast || HasButtonTested || TruncationWarningMessage.Length > 0) return;
 
         LastPressedButtonName = "有按键动静";
-        TruncationWarningMessage = "遥控器确实按了键，但电脑没告诉软件是哪个键，所以现在显示不出名字，也没法给它安排动作。如果刚开过蓝牙的详细记录，重启电脑、把遥控器重连一次再试。";
+        TruncationWarningMessage = "遥控器确实按了键，但电脑没告诉软件是哪个键，所以现在显示不出名字，也没法给它安排动作。刚开过蓝牙的详细记录时，先点旁边的「重启蓝牙」让系统重读一遍设置；还不行就重启电脑，把遥控器重连一次再试。";
         OnPropertyChanged(nameof(TruncationWarningVisibility));
     }
 

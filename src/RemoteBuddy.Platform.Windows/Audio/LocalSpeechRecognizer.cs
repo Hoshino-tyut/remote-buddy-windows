@@ -431,9 +431,12 @@ public sealed class LocalSpeechRecognizer : IDisposable
     /// 一、空格按中文习惯撒。sherpa 把词首标记「▁」翻成空格，于是英文被拆开后
     ///     每个片段之间都有空格（实测「合并到 M C P 的一个服务」），中文与英文之间
     ///     也塞着空格（实测「那个 wifi 好像」）。上屏规则：
-    ///       · 英文片段之间不用空格，改用半角逗号分隔（today,is,a,good,day）；
+    ///       · 英文单词之间留**一个**半角空格，恢复正常英文写法（this is my text）；
+    ///         早先版本改成用逗号分隔，实测直接毁掉整句英文 —— 用户反馈见议题 IL2G7Z，
+    ///         逗号只适合「中文句子里夹一个英文词」，不适合成句的英文；
     ///       · 连续三个以上的单字母视作一个缩写词，直接拼起来（M C P → MCP）；
-    ///       · 中文与英文之间不加任何分隔（那个wifi好像）。
+    ///       · 中文与英文之间不加任何分隔（那个wifi好像）；
+    ///       · 英文标点后面留一个空格（hello, world），中文标点两侧不留（哈哈，再见）。
     ///
     /// 二、数字用汉字读法（「八幺幺八」「一百二十三」）。上屏改用阿拉伯数字，
     ///     但只动「像编号或数值」的串，避免误伤普通词语：
@@ -475,7 +478,12 @@ public sealed class LocalSpeechRecognizer : IDisposable
             }
 
             // 空白只剩两种下场：被拉丁组内部消化，或者在这里直接丢掉。
-            if (atom.Kind != TextAtomKind.Whitespace)
+            // 唯一的例外是英文标点后面那个空格 —— hello, world 要读得出来是两句词。
+            if (atom.Kind == TextAtomKind.Whitespace)
+            {
+                if (KeepsSpaceAfterAsciiPunctuation(atoms, index)) sb.Append(' ');
+            }
+            else
             {
                 sb.Append(atom.Text);
             }
@@ -493,10 +501,31 @@ public sealed class LocalSpeechRecognizer : IDisposable
     }
 
     /// <summary>
+    /// 这一处空白要不要换成一个半角空格。
+    ///
+    /// 只认一种情况：前面是英文标点、后面紧跟英文单词（hello, world）。
+    /// 中文标点两侧一律不留空（哈哈， 再见 → 哈哈，再见），
+    /// 中文与英文之间也不留（那个 wifi → 那个wifi）。
+    /// </summary>
+    private static bool KeepsSpaceAfterAsciiPunctuation(IReadOnlyList<TextAtom> atoms, int index)
+    {
+        int next = index + 1;
+        while (next < atoms.Count && atoms[next].Kind == TextAtomKind.Whitespace) next++;
+        if (next >= atoms.Count || atoms[next].Kind != TextAtomKind.Latin) return false;
+
+        int previous = index - 1;
+        while (previous >= 0 && atoms[previous].Kind == TextAtomKind.Whitespace) previous--;
+        if (previous < 0 || atoms[previous].Kind != TextAtomKind.Other) return false;
+
+        string text = atoms[previous].Text;
+        return text.Length == 1 && text[0] is ',' or '.' or '?' or '!' or ';' or ':' or ')' or ']';
+    }
+
+    /// <summary>
     /// 输出一串被空白隔开的英文片段。
     ///
-    /// 单个片段原样输出；连续三个以上的单字母视作一个缩写词直接拼起来；
-    /// 其余情况用半角逗号连接 —— 中文语境里英文词之间的空格最像「打字没对齐」。
+    /// 单词之间补回一个半角空格，这是英文的正常写法；连续三个以上的单字母
+    /// 视作一个缩写词，直接拼起来（M C P → MCP）。
     /// </summary>
     private static void AppendLatinRun(StringBuilder sb, IReadOnlyList<string> words)
     {
@@ -511,7 +540,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
 
         for (int i = 0; i < words.Count; i++)
         {
-            if (i > 0 && !isAcronym) sb.Append(',');
+            if (i > 0 && !isAcronym) sb.Append(' ');
             sb.Append(words[i]);
         }
     }

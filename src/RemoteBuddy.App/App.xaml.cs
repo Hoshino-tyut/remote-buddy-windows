@@ -57,7 +57,6 @@ public partial class App : Application
         _mainViewModel.VoiceHudLevelChanged += level => _voiceHud.PushLevel(level);
         _mainViewModel.VoiceHudRecognizing += () => _voiceHud.BeginRecognizing();
         _mainViewModel.VoiceHudSessionEnded += result => _voiceHud.EndSession(result);
-        _mainViewModel.VoiceHudSegmentSent += () => _voiceHud.RestartClock();
     }
 
     /// <summary>
@@ -383,6 +382,10 @@ public partial class App : Application
 
         // 界面已经交给用户了，语音模型在后台慢慢加载，就绪后再挂上去。
         _ = LoadSpeechRecognizerAsync();
+
+        // 重装后蓝牙驱动的 ETW 参数是本次才补写的，驱动不会重读 ——
+        // 不自动循环一次适配器，本次开机普通按键就全哑（只剩语音键）。
+        _ = _mainViewModel.AutoCycleAdapterForFreshBthPortParamsAsync();
     }
 
     /// <summary>

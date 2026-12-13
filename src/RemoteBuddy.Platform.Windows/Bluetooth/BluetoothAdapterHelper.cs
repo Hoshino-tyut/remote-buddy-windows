@@ -261,9 +261,15 @@ public static class BluetoothAdapterHelper
         int psCode = await RunCommandAsync("powershell.exe", $"-NoProfile -Command \"{psScript}\"", isAdmin);
         if (psCode == 0) return true;
 
-        // 4. Try restarting bthserv service directly
-        int svcCode = await RunCommandAsync("powershell.exe", "-NoProfile -Command \"Restart-Service bthserv -Force\"", isAdmin);
-        return svcCode == 0;
+        // 4. 最后试一次重启 bthserv。它只是用户态的蓝牙服务，不会让内核里的
+        //    BthPort.sys 重读注册表参数，所以这一步只当清理动作：
+        //    结果**不能**当作「适配器已循环、参数已生效」。原来按退出码 0 判成功，
+        //    会出现「提示重启成功、按键还是没反应」，比直接说做不到更糟。
+        await RunCommandAsync("powershell.exe", "-NoProfile -Command \"Restart-Service bthserv -Force\"", isAdmin);
+        AppLogger.Warn(
+            $"蓝牙适配器 {id} 没能真正循环。重启 bthserv 不会让 BthPort 驱动重读参数，需要禁用/启用适配器或重启电脑。",
+            "BluetoothAdapterHelper");
+        return false;
     }
 
     private static async Task<int> RunCommandAsync(string fileName, string args, bool isAdmin)

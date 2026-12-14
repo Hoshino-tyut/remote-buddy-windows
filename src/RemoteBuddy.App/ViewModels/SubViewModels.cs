@@ -868,6 +868,10 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     // 开关状态只读配置，不查计划任务：查一次要起 schtasks.exe（两三百毫秒），
     // 挂在这个页面的刷新路径上会点一下卡一下（这是上一版删掉开关的原因）。
     // 登记失败就立刻把开关拨回去，不留「界面开着、实际没登记」的假状态。
+    //
+    // 配置不等于事实：卸载程序会删掉计划任务，配置却留在用户目录。所以启动时
+    // 由 App 在后台核对一次真实状态（见 EnsureLaunchAtStartup），对不上就补登；
+    // 补不上时用 ReportStartupRegistrationUnavailable 把开关拨到真实的一面。
 
     /// <summary>登记/删除计划任务的钩子；测试里换成假实现，避免真去调 schtasks。</summary>
     internal Func<bool, bool> StartupRegistrar { get; set; } = StartupService.SetLaunchAtStartup;
@@ -898,10 +902,30 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
             _launchAtStartup = !value;
             OnPropertyChanged();
             StartupHint = value
-                ? "登记计划任务失败。杀毒软件有时会拦计划任务，放行后重试，或在「任务计划程序」里手动添加。"
-                : "删除计划任务失败，可能正被系统占用，稍后再试。";
+                ? "登记计划任务失败。杀毒软件有时会拦计划任务，放行后重试；也可以双击安装包选「修复」，或在「任务计划程序」里手动添加。"
+                : "没能删掉开机自启项。重启后再试一次；也可以打开「任务计划程序」，删掉里面的 RemoteBuddy。";
             AppLogger.Warn($"开机自启切换失败（enable={value}）", "General");
         }
+    }
+
+    /// <summary>
+    /// 启动核对没能完成时，把开关拨到系统真实的那一面，并把原因说清楚。
+    ///
+    /// 两种情况：想开但没登记上（开关归「关」），想关但任务删不掉（开关归「开」）。
+    /// 配置跟着写回真实状态，下次启动不会又按错的意图去折腾。
+    /// </summary>
+    internal void ReportStartupRegistrationUnavailable(bool desired)
+    {
+        bool actual = !desired;
+        _launchAtStartup = actual;
+        OnPropertyChanged(nameof(LaunchAtStartup));
+
+        StartupHint = desired
+            ? "开机自启没能登记上。杀毒软件有时会拦计划任务，放行后把开关关掉再打开一次；也可以双击安装包选「修复」。"
+            : "系统里还留着开机自启项，这次没删掉。重启后再关一次；也可以打开「任务计划程序」，删掉里面的 RemoteBuddy。";
+
+        _config.Update(cfg => cfg.LaunchAtStartup = actual);
+        AppLogger.Warn($"开机自启核对未完成，开关按真实状态归位（实际={actual}）", "General");
     }
 
     private string _startupHint = string.Empty;
@@ -1104,77 +1128,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         }
     }
 
-    /// <summary>
-    /// 停顿自动分段上屏：一直说着不用按键，说完一段停顿一下就自动上屏，
-    /// 接着继续说下一段。判断靠音频电平，停顿判定与最短一段都在
-    /// <see cref="VoiceSegmentationTracker"/> 里，这里只负责读写配置。
-    ///
-    /// 打开它会锁掉「按住说话」：这套模式判断一句话说完靠的是停顿，
-    /// 而按住说话是「松手才算说完」，两者不能同时成立。锁的动作必须落到
-    /// 配置里那台设备上 —— 只把界面灰掉，运行时照样按旧模式跑。
-    /// </summary>
-    private bool _continuousVoiceSegmentation;
-    public bool ContinuousVoiceSegmentation
-    {
-        get => _continuousVoiceSegmentation;
-        set
-        {
-            if (!SetProperty(ref _continuousVoiceSegmentation, value)) return;
-
-            _config.Update(cfg => cfg.ContinuousVoiceSegmentation = value);
-            LockHoldToTalkForSegmentation(value);
-            if (value) NotifyVoiceModeLocked();
-            OnPropertyChanged(nameof(VoiceInputSummary));
-            PreferencesChanged?.Invoke();
-        }
-    }
-
-    /// <summary>开启时的告知弹框；测试里换成假实现，免得卡在对话框上。</summary>
-    internal static Func<bool>? ContinuousSegmentationNoticeHandler { get; set; }
-
-    private static void NotifyVoiceModeLocked()
-    {
-        if (ContinuousSegmentationNoticeHandler != null)
-        {
-            ContinuousSegmentationNoticeHandler();
-            return;
-        }
-        if (DevicesViewModel.IsRunningInTestHost()) return;
-
-        System.Windows.MessageBox.Show(
-            "开启后只用「按一下开始说话，再按一下停」这一种触发方式。\n\n" +
-            "停顿上屏靠停顿判断一句话说完，而按住说话要松手才算说完。「按住说话」已经切掉，\n" +
-            "关掉这个开关就恢复两种都能选。",
-            "触发方式已切换",
-            System.Windows.MessageBoxButton.OK,
-            System.Windows.MessageBoxImage.Information);
-    }
-
-    /// <summary>
-    /// 按配置把每台设备的「按住说话」可选状态对齐；锁定开启时顺手把已经
-    /// 停在按住说话的设备切回按一下，并通知蓝牙层刷新。
-    /// </summary>
-    private void LockHoldToTalkForSegmentation(bool segmented)
-    {
-        bool locked = false;
-        foreach (var device in _config.Current.Devices)
-        {
-            device.IsHoldToTalkSelectable = !segmented;
-            if (segmented && device.VoiceButtonMode != G9N9NVoiceButtonMode.SmartToggle)
-            {
-                device.VoiceButtonMode = G9N9NVoiceButtonMode.SmartToggle;
-                _bt.SetDeviceVoiceSettings(device);
-                locked = true;
-            }
-        }
-
-        // 设备列表还没建（首启向导期间）时，至少让蓝牙层当前那台也切过来。
-        if (!segmented) return;
-        if (locked) _config.Save();
-        else if (_bt.VoiceButtonMode != G9N9NVoiceButtonMode.SmartToggle)
-            _bt.VoiceButtonMode = G9N9NVoiceButtonMode.SmartToggle;
-    }
-
     private bool _hideSuccessActionFeedback;
     public bool HideSuccessActionFeedback
     {
@@ -1350,12 +1303,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         _hideSuccessActionFeedback = _config.Current.HideSuccessActionFeedback;
         _sendEnterAfterInsert = _config.Current.VoiceInput.SendEnterAfterInsert;
 
-        // 上次关程序时「停顿就自动上屏」是开着的，这次一进来设备页那两个单选钮
-        // 就该是锁着的样子 —— 等用户先逛到通用页再纠正，中间那段时间能在设备页
-        // 把触发方式改成按住说话，配出来的组合运行时是走不通的。
-        _continuousVoiceSegmentation = _config.Current.ContinuousVoiceSegmentation;
-        LockHoldToTalkForSegmentation(_continuousVoiceSegmentation);
-
         _connectionChangedHandler = (_, _, _) =>
         {
             if (System.Windows.Application.Current?.Dispatcher != null)
@@ -1429,10 +1376,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(VerboseProtocolLogging));
         SetProperty(ref _minimizeToTrayOnClose, _config.Current.MinimizeToTrayOnClose, nameof(MinimizeToTrayOnClose));
         SetProperty(ref _sendEnterAfterInsert, _config.Current.VoiceInput.SendEnterAfterInsert, nameof(SendEnterAfterInsert));
-        SetProperty(ref _continuousVoiceSegmentation, _config.Current.ContinuousVoiceSegmentation, nameof(ContinuousVoiceSegmentation));
-        // 启动时按配置把「按住说话」的可选状态对齐 —— 上次开着停顿上屏的话，
-        // 这次一进来两个单选钮就该是锁着的样子，不必等用户重新拨一次开关。
-        LockHoldToTalkForSegmentation(_config.Current.ContinuousVoiceSegmentation);
         if (SetProperty(ref _hideAllActionFeedback, _config.Current.HideAllActionFeedback, nameof(HideAllActionFeedback)))
         {
             OnPropertyChanged(nameof(IsSuccessActionFeedbackToggleEnabled));

@@ -270,14 +270,13 @@ public partial class App : Application
         _mainViewModel.GeneralVm.HotwordEditor = Services.HotwordService.OpenInEditor;
         _mainViewModel.GeneralVm.HotwordReloader = ReloadHotwordsAsync;
 
-        // 用户明确要求暂时不要开机自启。旧版本登记过计划任务，这里一次性清掉：
-        // 程序恒为管理员运行，schtasks 删除这次能真正生效。
-        if (!_configService.Current.LaunchAtStartup && !_configService.Current.StartupEntryCleanupDone)
-        {
-            StartupService.SetLaunchAtStartup(false);
-            _configService.Update(cfg => cfg.StartupEntryCleanupDone = true);
-            AppLogger.Info("已清除旧版本遗留的开机自启项", "App");
-        }
+        // 开机自启按配置里想要的状态对齐一次真实状态。
+        //
+        // 卸载程序会删掉计划任务，而配置留在用户目录：重装之后就是「界面说开着、
+        // 系统里其实没有」，既不自动启动，点开关也只会在「关」上失败一次（删一个
+        // 不存在的任务），然后被拨回「开」—— 用户抱怨的正是这个。
+        // 这里在后台补登一次；补不上就如实把开关拨到真实的一面，不装成功。
+        _ = ReconcileStartupRegistrationAsync();
 
         var mainWindow = new MainWindow { DataContext = _mainViewModel };
         MainWindow = mainWindow;
@@ -394,6 +393,55 @@ public partial class App : Application
     /// 模型初始化要 3 秒左右，之前放在启动流程里同步执行，等于每次点图标都要
     /// 干等三秒。现在窗口先出来，用户能立刻看界面，语音输入稍后自动启用。
     /// </summary>
+    /// <summary>
+    /// 按配置里想要的状态，把开机自启对齐到系统真实状态。
+    ///
+    /// 只在启动时跑一次，而且放在后台：schtasks 一次要两三百毫秒，压在主线程上
+    /// 会让窗口慢半拍。核对不上时必须如实归位（开关拨到真实的一面 + 一句原因），
+    /// 不能让界面继续显示「已开启」而实际没有。
+    /// </summary>
+    private async Task ReconcileStartupRegistrationAsync()
+    {
+        bool desired = _configService?.Current.LaunchAtStartup ?? false;
+
+        bool ok;
+        try
+        {
+            ok = await Task.Run(() => StartupService.EnsureLaunchAtStartup(desired));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"开机自启核对抛异常（desired={desired}）", ex, "App");
+            ok = false;
+        }
+
+        try
+        {
+            await Dispatcher.InvokeAsync(() =>
+            {
+                // 核对期间用户动过开关：以他的动作为准，别拿启动时那份意图覆盖。
+                if ((_configService?.Current.LaunchAtStartup ?? false) != desired) return;
+
+                if (ok)
+                {
+                    if (!desired && _configService is not null)
+                    {
+                        // 配置说关、系统里也确实清了，这次清理就不必再做了。
+                        _configService.Update(cfg => cfg.StartupEntryCleanupDone = true);
+                    }
+
+                    return;
+                }
+
+                _mainViewModel?.GeneralVm.ReportStartupRegistrationUnavailable(desired);
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"开机自启核对结果回写界面失败：{ex.Message}", ex, "App");
+        }
+    }
+
     private async Task LoadSpeechRecognizerAsync()
     {
         // 首次运行会在开向导前先调一次，走到启动流程末尾又调一次。

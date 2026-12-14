@@ -26,6 +26,54 @@ public static class StartupService
     private const string LegacyRunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string LegacyRunValueName = "RemoteBuddy";
 
+    /// <summary>计划任务当前是否存在（不管它指向哪个程序）。</summary>
+    public static bool IsTaskRegistered()
+    {
+        try
+        {
+            return TryQueryTask(out _);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"Failed to query startup task presence: {ex.Message}", "StartupService");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 把「开机自启」对齐到想要的状态，已经符合就什么都不做。
+    ///
+    /// 需要有这个方法，是因为卸载程序会删掉计划任务，而配置留在用户目录。
+    /// 重装之后就成了「界面说开着、系统里其实没有」：既不自动启动，点开关
+    /// 也只是在「关」上失败一次（删一个不存在的任务），然后被拨回「开」。
+    /// </summary>
+    public static bool EnsureLaunchAtStartup(bool enable)
+    {
+        try
+        {
+            if (enable)
+            {
+                // 任务在、且指向的就是当前这个 exe，才算已经登记好。
+                return IsLaunchAtStartupEnabled() || SetLaunchAtStartup(true);
+            }
+
+            // 关的时候任务本来就不在：语义已经达成，别把 schtasks 的
+            // 「系统找不到指定的文件」当成失败。
+            if (!IsTaskRegistered())
+            {
+                RemoveLegacyRunValue();
+                return true;
+            }
+
+            return SetLaunchAtStartup(false);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Failed to reconcile startup task: {ex.Message}", ex, "StartupService");
+            return false;
+        }
+    }
+
     public static bool IsLaunchAtStartupEnabled()
     {
         try
@@ -92,9 +140,15 @@ public static class StartupService
                 return true;
             }
 
-            bool deleted = TryDeleteTask();
+            bool deleted = TryDeleteTask(out bool wasPresent);
             RemoveLegacyRunValue();
-            AppLogger.Info("Removed startup task", "StartupService");
+            if (deleted)
+            {
+                AppLogger.Info(
+                    wasPresent ? "Removed startup task" : "Startup task was not registered",
+                    "StartupService");
+            }
+
             return deleted;
         }
         catch (Exception ex)
@@ -172,7 +226,7 @@ public static class StartupService
             // schtasks 只认 UTF-16（带 BOM）的 XML 文件。
             File.WriteAllText(xmlPath, BuildTaskXml(exePath), new UnicodeEncoding(false, true));
 
-            var (exitCode, output) = RunSchtasks($"/create /tn \"{TaskName}\" /xml \"{xmlPath}\" /f");
+            var (exitCode, output) = SchtasksRunner($"/create /tn \"{TaskName}\" /xml \"{xmlPath}\" /f");
             if (exitCode != 0)
             {
                 AppLogger.Error($"schtasks create failed (exit {exitCode}): {output}", null, "StartupService");
@@ -197,18 +251,35 @@ public static class StartupService
     private static bool TryQueryTask(out string xml)
     {
         xml = string.Empty;
-        var (exitCode, output) = RunSchtasks($"/query /tn \"{TaskName}\" /xml");
+        var (exitCode, output) = SchtasksRunner($"/query /tn \"{TaskName}\" /xml");
         if (exitCode != 0) return false;
 
         xml = output;
         return true;
     }
 
-    private static bool TryDeleteTask()
+    private static bool TryDeleteTask(out bool wasPresent)
     {
-        var (exitCode, _) = RunSchtasks($"/delete /tn \"{TaskName}\" /f");
-        return exitCode == 0;
+        // 先查再删。任务本来就不存在时，schtasks /delete 会以「系统找不到指定的文件」
+        // 退出非 0 —— 那不是失败。当成失败处理的话，界面会把开关拨回「开」，
+        // 用户就再也关不掉这个开关（卸载重装后正是这个状态）。
+        wasPresent = TryQueryTask(out _);
+        if (!wasPresent) return true;
+
+        var (exitCode, output) = SchtasksRunner($"/delete /tn \"{TaskName}\" /f");
+        if (exitCode != 0)
+        {
+            AppLogger.Error($"schtasks delete failed (exit {exitCode}): {output}", null, "StartupService");
+            return false;
+        }
+
+        return true;
     }
+
+    /// <summary>
+    /// 调用 schtasks 的唯一出口。测试里换成假实现，避免真去动系统计划任务。
+    /// </summary>
+    internal static Func<string, (int ExitCode, string Output)> SchtasksRunner { get; set; } = RunSchtasks;
 
     private static (int ExitCode, string Output) RunSchtasks(string arguments)
     {

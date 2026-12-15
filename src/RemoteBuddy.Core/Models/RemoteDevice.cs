@@ -16,12 +16,6 @@ public enum RemoteModelType
     GoogleG9N9N
 }
 
-public enum G9N9NVoiceButtonMode
-{
-    HoldToTalk = 0,
-    SmartToggle = 1
-}
-
 public enum OrdinaryButtonCaptureStatus
 {
     Unverified,
@@ -74,9 +68,6 @@ public partial class RemoteDevice : ObservableObject
 
     [ObservableProperty]
     private float _gain = DefaultMicrophoneGain;
-
-    [ObservableProperty]
-    private G9N9NVoiceButtonMode _voiceButtonMode = G9N9NVoiceButtonMode.SmartToggle;
 
     [ObservableProperty]
     [property: JsonIgnore]
@@ -211,49 +202,6 @@ public partial class RemoteDevice : ObservableObject
 
     [JsonIgnore]
     public string IllustrationSource => "/Resources/ChromecastG9N9NPhoto.png";
-
-    /// <summary>一句话说明当前触发方式怎么用。</summary>
-    [JsonIgnore]
-    public string VoiceModeHelp => VoiceButtonMode == G9N9NVoiceButtonMode.SmartToggle
-        ? "按一下开始说话，再按一下停。"
-        : "按住说话，松手就停。";
-
-    [JsonIgnore]
-    public bool IsSmartToggleMode
-    {
-        get => VoiceButtonMode == G9N9NVoiceButtonMode.SmartToggle;
-        set
-        {
-            if (value && VoiceButtonMode != G9N9NVoiceButtonMode.SmartToggle)
-            {
-                VoiceButtonMode = G9N9NVoiceButtonMode.SmartToggle;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsHoldToTalkMode));
-            }
-        }
-    }
-
-    [JsonIgnore]
-    public bool IsHoldToTalkMode
-    {
-        get => VoiceButtonMode == G9N9NVoiceButtonMode.HoldToTalk;
-        set
-        {
-            if (value && VoiceButtonMode != G9N9NVoiceButtonMode.HoldToTalk)
-            {
-                VoiceButtonMode = G9N9NVoiceButtonMode.HoldToTalk;
-                OnPropertyChanged();
-                OnPropertyChanged(nameof(IsSmartToggleMode));
-            }
-        }
-    }
-
-    partial void OnVoiceButtonModeChanged(G9N9NVoiceButtonMode value)
-    {
-        OnPropertyChanged(nameof(VoiceModeHelp));
-        OnPropertyChanged(nameof(IsSmartToggleMode));
-        OnPropertyChanged(nameof(IsHoldToTalkMode));
-    }
 
     partial void OnModelTypeChanged(RemoteModelType value)
     {

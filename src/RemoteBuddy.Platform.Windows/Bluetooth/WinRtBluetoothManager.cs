@@ -132,7 +132,6 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
     private System.Threading.Timer? _sessionWatchdogTimer;
     private readonly G9N9NSmartToggleSession _smartToggle = new();
     private System.Threading.Timer? _smartToggleReopenTimer;
-    public G9N9NVoiceButtonMode VoiceButtonMode { get; set; } = G9N9NVoiceButtonMode.SmartToggle;
     private readonly object _stateLock = new();
     private readonly Queue<Action> _voiceNotifications = new();
     private bool _publishingVoiceNotifications;
@@ -1900,7 +1899,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
 
     internal bool IsSmartToggleEligible()
     {
-        return G9N9NProtocol.IsCandidate(ConnectedDeviceName) && VoiceButtonMode == G9N9NVoiceButtonMode.SmartToggle;
+        return G9N9NProtocol.IsCandidate(ConnectedDeviceName);
     }
 
     private void CancelSmartToggleReopenTimer()

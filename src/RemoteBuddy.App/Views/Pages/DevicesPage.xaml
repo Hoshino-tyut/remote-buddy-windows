@@ -155,24 +155,6 @@
                                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </Grid>
 
-                                <Border Height="1" Background="{DynamicResource BorderColorBrush}" Margin="0,12,0,12"/>
-
-                                <!-- 语音键 -->
-                                <Border Style="{StaticResource HintHeaderStyle}" ToolTip="{Binding VoiceModeHelp}"
-                                        Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="语音键触发方式" FontSize="13" FontWeight="SemiBold"
-                                                   Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
-                                        <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
-                                    </StackPanel>
-                                </Border>
-                                <WrapPanel Margin="0,7,0,0" Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <RadioButton Content="按一下开始，再按一下结束" IsChecked="{Binding IsSmartToggleMode}" GroupName="{Binding Id}"
-                                                 Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" Margin="0,0,18,0"/>
-                                    <RadioButton Content="按住说话，松开结束" IsChecked="{Binding IsHoldToTalkMode}" GroupName="{Binding Id}"
-                                                 Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
-                                </WrapPanel>
-
                                 <!-- 设备信息：只留四条常用参数 -->
                                 <Border Background="{DynamicResource Palette_1F2328}" BorderBrush="{DynamicResource Palette_333740}" BorderThickness="1"
                                         CornerRadius="6" Padding="12,9" Margin="0,14,0,0">

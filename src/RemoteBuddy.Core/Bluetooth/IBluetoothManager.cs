@@ -58,7 +58,6 @@ public interface IBluetoothManager : IDisposable
     ulong ConnectedDeviceAddress { get; }
     Guid? ConnectedDeviceContainerId { get; }
     RemoteDeviceInformation? ConnectedDeviceInformation { get; }
-    G9N9NVoiceButtonMode VoiceButtonMode { get; set; }
 
     event Action<RemoteDevice>? DeviceDiscovered;
     event Action<ulong, bool, string>? ConnectionStatusChanged;
@@ -113,7 +112,6 @@ public interface IBluetoothManager : IDisposable
     {
         if (device.BluetoothAddress != ConnectedDeviceAddress) return;
         CurrentGain = device.Gain;
-        VoiceButtonMode = device.VoiceButtonMode;
     }
     void DisconnectDevice(ulong address)
     {

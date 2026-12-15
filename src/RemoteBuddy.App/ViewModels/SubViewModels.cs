@@ -265,11 +265,6 @@ public partial class DevicesViewModel : ObservableObject, IDisposable
                 _bt.SetDeviceVoiceSettings(dev);
                 ScheduleGainSave();
             }
-            else if (e.PropertyName == nameof(RemoteDevice.VoiceButtonMode))
-            {
-                _bt.SetDeviceVoiceSettings(dev);
-                _config.Save();
-            }
         }
     }
 

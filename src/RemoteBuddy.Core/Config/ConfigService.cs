@@ -607,7 +607,6 @@ public class ConfigService
                     Name = d.Name,
                     ModelType = d.ModelType,
                     Gain = d.Gain,
-                    VoiceButtonMode = d.VoiceButtonMode,
                     ApplicationButtonProfiles = d.ApplicationButtonProfiles.Select(profile => profile.Clone()).ToList(),
                     Mappings = (d.Mappings ?? [])
                         .Select(m => m.Clone())

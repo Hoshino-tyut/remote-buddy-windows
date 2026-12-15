@@ -25,7 +25,7 @@
 
 ---
 
-按住遥控器上的语音键说话，松开，文字落在光标处。识别在本机完成，不联网、不上传、不装虚拟声卡、不装驱动。
+按一下遥控器上的语音键开始说话，再按一下结束；也可以按住说话，松开就识别。文字落在光标处。识别在本机完成，不联网、不上传、不装虚拟声卡、不装驱动。
 
 <p align="center">
   <img src="assets/shot-01.png" width="860" alt="主界面">
@@ -52,8 +52,8 @@
 
 | 版本 | 大小 | 说明 |
 | :--- | :--- | :--- |
-| [安装版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.67/RemoteBuddy-v26.12.15.67-win-x64-setup.exe) | 73 MB | 装到 `Program Files\RemoteBuddy`，带开始菜单与卸载项 |
-| [绿色版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.67/RemoteBuddy-v26.12.15.67-win-x64-portable.zip) | 72 MB | 解压即用，不写注册表 |
+| [安装版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.68/RemoteBuddy-v26.12.15.68-win-x64-setup.exe) | 73 MB | 装到 `Program Files\RemoteBuddy`，带开始菜单与卸载项 |
+| [绿色版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.68/RemoteBuddy-v26.12.15.68-win-x64-portable.zip) | 72 MB | 解压即用，不写注册表 |
 
 上面是文件本身的直链，点开就下，不用进发行版页面翻附件，也没有分卷。历史版本在[发行版页面](https://gitee.com/dimonwei/remote-buddy-windows/releases)。
 
@@ -61,8 +61,8 @@
 
 | 文件 | SHA-256 |
 | :--- | :--- |
-| `RemoteBuddy-v26.12.15.67-win-x64-setup.exe` | `42E8F3644023ACB00653F8CCC9B1F7A5B9A029A8DEEDB73619CB8C4DE80E4640` |
-| `RemoteBuddy-v26.12.15.67-win-x64-portable.zip` | `51BFB0BE1BDF05A52129804CA7E9316D408B1538129A35B669D10F89D615FCCA` |
+| `RemoteBuddy-v26.12.15.68-win-x64-setup.exe` | `206C5462D884058279EFFED22232C0B05ABE908B6DBCAA7A8D619344C3F5BD6C` |
+| `RemoteBuddy-v26.12.15.68-win-x64-portable.zip` | `4DAD2372B632C39DE8F6F79ACD070AC3A2CB25D61C34016B2236C955A2C4FF84` |
 
 同一份代码在 [GitHub](https://github.com/dimonwei/remote-buddy-windows) 与 [GitCode](https://gitcode.com/DIMONVIC/remote-buddy-windows) 也有镜像，那边同样能拿到安装包。
 

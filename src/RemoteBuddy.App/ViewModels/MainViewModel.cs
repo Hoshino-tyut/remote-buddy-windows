@@ -1532,7 +1532,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (device != null)
             {
                 _configService.Update(cfg => cfg.SelectedDeviceId = device.Id, save: false);
-                _bluetoothManager.VoiceButtonMode = device.VoiceButtonMode;
                 _bluetoothManager.CurrentGain = device.Gain;
                 MappingVm.SyncSelectedDeviceWithConfig();
             }
@@ -2277,19 +2276,12 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ulong owner = _bluetoothManager.VoiceDeviceAddress;
         AppLogger.Info($"Remote voice key: addr=0x{address:X12}, isDown={isDown}, owner=0x{owner:X12}", "MainViewModel");
         if (owner != 0 && owner != address) return;
-        bool clickToToggle = device.IsG9N9N && device.VoiceButtonMode == G9N9NVoiceButtonMode.SmartToggle;
-        if (!clickToToggle)
-        {
-            if (isDown) _ = _bluetoothManager.StartVoiceSessionAsync(address);
-            else _ = _bluetoothManager.StopVoiceSessionAsync(address);
-        }
-        else if (isDown)
-        {
-            if (_bluetoothManager.IsStreaming || _bluetoothManager.SessionState == BluetoothSessionState.Opening)
-                _ = _bluetoothManager.StopVoiceSessionAsync(address);
-            else
-                _ = _bluetoothManager.StartVoiceSessionAsync(address);
-        }
+        // 固定一种用法：按一下开始说话，再按一下停。长按松开由蓝牙层的智能切换逻辑收尾。
+        if (!isDown) return;
+        if (_bluetoothManager.IsStreaming || _bluetoothManager.SessionState == BluetoothSessionState.Opening)
+            _ = _bluetoothManager.StopVoiceSessionAsync(address);
+        else
+            _ = _bluetoothManager.StartVoiceSessionAsync(address);
     }
 
     private void ExecuteMappedButton(ulong address, RemoteButton button, ConfiguredButtonAction assignment)
@@ -2447,7 +2439,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 $"vidPid={hwInfo?.VendorProductId ?? "unknown"} hid={hwInfo?.HidVersionText ?? "unknown"} " +
                 $"hardware={hwInfo?.HardwareRevision ?? "unknown"} software={hwInfo?.SoftwareRevision ?? "unknown"} " +
                 $"voice='{hwInfo?.VoiceProtocol ?? "unknown"}' audio='{hwInfo?.AudioFormat ?? "unknown"}' " +
-                $"voiceMode={dev?.VoiceButtonMode.ToString() ?? "unknown"} " +
                 $"buttonCapture={dev?.OrdinaryButtonCapture.ToString() ?? "unknown"} " +
                 $"captureSources={dev?.OrdinaryButtonCaptureSources.ToString() ?? "None"}";
             modelDescriptions.Add($"{modelType}{hwDetail}{fwDetail} {identity} {details}");

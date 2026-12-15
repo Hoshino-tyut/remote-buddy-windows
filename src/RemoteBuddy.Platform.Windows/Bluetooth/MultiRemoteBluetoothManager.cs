@@ -23,7 +23,7 @@ public sealed class MultiRemoteBluetoothManager : IBluetoothManager
 
     private readonly WinRtBluetoothManager _scanner = new();
     private readonly ConcurrentDictionary<ulong, ManagedRemote> _remotes = new();
-    private readonly ConcurrentDictionary<ulong, (float Gain, G9N9NVoiceButtonMode VoiceButtonMode)> _voiceSettings = new();
+    private readonly ConcurrentDictionary<ulong, float> _gainSettings = new();
     private readonly object _remotesLock = new();
     private readonly VoiceSessionArbiter _voice = new();
     private readonly Action<RemoteDevice> _scannerDiscoveredHandler;
@@ -149,7 +149,6 @@ public sealed class MultiRemoteBluetoothManager : IBluetoothManager
     public Guid? ConnectedDeviceContainerId => Current?.ConnectedDeviceContainerId;
     public RemoteDeviceInformation? ConnectedDeviceInformation => Current?.ConnectedDeviceInformation;
     public float CurrentGain { get => Current?.CurrentGain ?? RemoteDevice.DefaultMicrophoneGain; set { if (Current is { } remote) remote.CurrentGain = value; } }
-    public G9N9NVoiceButtonMode VoiceButtonMode { get => Current?.VoiceButtonMode ?? G9N9NVoiceButtonMode.SmartToggle; set { if (Current is { } remote) remote.VoiceButtonMode = value; } }
     public bool IsDeviceReady(ulong address) => _remotes.GetValueOrDefault(address)?.Remote is { IsReady: true, IsConnected: true };
     public Guid? GetDeviceContainerId(ulong address) => _remotes.GetValueOrDefault(address)?.Remote.ConnectedDeviceContainerId;
     public RemoteDeviceInformation? GetDeviceInformation(ulong address) => _remotes.GetValueOrDefault(address)?.Remote.ConnectedDeviceInformation;
@@ -160,11 +159,10 @@ public sealed class MultiRemoteBluetoothManager : IBluetoothManager
         lock (_remotesLock)
         {
             if (Volatile.Read(ref _disposed) != 0) return;
-            _voiceSettings[device.BluetoothAddress] = (device.Gain, device.VoiceButtonMode);
+            _gainSettings[device.BluetoothAddress] = device.Gain;
             if (_remotes.TryGetValue(device.BluetoothAddress, out var existing))
             {
                 existing.Remote.CurrentGain = device.Gain;
-                existing.Remote.VoiceButtonMode = device.VoiceButtonMode;
             }
         }
     }
@@ -196,10 +194,9 @@ public sealed class MultiRemoteBluetoothManager : IBluetoothManager
             if (_remotes.TryGetValue(address, out var existing)) return existing.Remote;
 
             var remote = new WinRtBluetoothManager(_voice, _getVoiceAutoStopMinutes, _speechRecognizer);
-            if (_voiceSettings.TryGetValue(address, out var savedSettings))
+            if (_gainSettings.TryGetValue(address, out float savedGain))
             {
-                remote.CurrentGain = savedSettings.Gain;
-                remote.VoiceButtonMode = savedSettings.VoiceButtonMode;
+                remote.CurrentGain = savedGain;
             }
             Action<ulong, bool, string> connHandler = (addr, connected, message) =>
             {
@@ -325,7 +322,7 @@ public sealed class MultiRemoteBluetoothManager : IBluetoothManager
     public void RemoveDevice(ulong address)
     {
         _autoReconnect.RemoveTarget(address);
-        _voiceSettings.TryRemove(address, out _);
+        _gainSettings.TryRemove(address, out _);
         ManagedRemote? removed;
         lock (_remotesLock)
         {

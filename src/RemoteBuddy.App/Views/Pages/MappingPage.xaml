@@ -101,16 +101,33 @@
                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextTrimming="CharacterEllipsis"/>
 
-                        <UniformGrid Rows="1" Margin="0,9,0,0">
-                            <Button Style="{StaticResource MappingPillStyle}" Margin="0,0,6,0"
+                        <!-- 三个按法标签等宽：用 5 列 Grid（星号列 + 6px 间隔列）代替
+                             UniformGrid。以前 UniformGrid 给前两个标签带了右外边距、第三个
+                             没带，结果「长按」比前两个宽 6px，右边看着不齐。 -->
+                        <Grid Margin="0,9,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="6"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+
+                            <Button Grid.Column="0" Style="{StaticResource MappingPillStyle}"
                                     DataContext="{Binding SingleClick}"
                                     Tag="SingleClick" Click="OnMappingTriggerClick"
                                     ToolTip="{Binding DisplaySummary}"
                                     AutomationProperties.Name="{Binding DisplaySummary, StringFormat='单击：{0}'}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="单击" FontSize="10" VerticalAlignment="Center"
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="单击" FontSize="10" VerticalAlignment="Center"
                                                Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                    <TextBlock Text="{Binding DisplaySummary}" FontSize="11" Margin="4,0,0,0"
+                                    <!-- 摘要放在星号列里才会被约束宽度，长动作名才会真的省略号截断；
+                                         以前放在横向 StackPanel 里按无限宽量，长了会顶出标签框。 -->
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplaySummary}" FontSize="11" Margin="4,0,0,0"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -123,18 +140,22 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </StackPanel>
+                                </Grid>
                             </Button>
 
-                            <Button Style="{StaticResource MappingPillStyle}" Margin="0,0,6,0"
+                            <Button Grid.Column="2" Style="{StaticResource MappingPillStyle}"
                                     DataContext="{Binding DoubleClick}"
                                     Tag="DoubleClick" Click="OnMappingTriggerClick"
                                     ToolTip="{Binding DisplaySummary}"
                                     AutomationProperties.Name="{Binding DisplaySummary, StringFormat='双击：{0}'}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="双击" FontSize="10" VerticalAlignment="Center"
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="双击" FontSize="10" VerticalAlignment="Center"
                                                Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                    <TextBlock Text="{Binding DisplaySummary}" FontSize="11" Margin="4,0,0,0"
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplaySummary}" FontSize="11" Margin="4,0,0,0"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -147,18 +168,22 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </StackPanel>
+                                </Grid>
                             </Button>
 
-                            <Button Style="{StaticResource MappingPillStyle}"
+                            <Button Grid.Column="4" Style="{StaticResource MappingPillStyle}"
                                     DataContext="{Binding LongPress}"
                                     Tag="LongPress" Click="OnMappingTriggerClick"
                                     ToolTip="{Binding DisplaySummary}"
                                     AutomationProperties.Name="{Binding DisplaySummary, StringFormat='长按：{0}'}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="长按" FontSize="10" VerticalAlignment="Center"
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="长按" FontSize="10" VerticalAlignment="Center"
                                                Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                    <TextBlock Text="{Binding DisplaySummary}" FontSize="11" Margin="4,0,0,0"
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplaySummary}" FontSize="11" Margin="4,0,0,0"
                                                VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -171,9 +196,9 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </StackPanel>
+                                </Grid>
                             </Button>
-                        </UniformGrid>
+                        </Grid>
                     </StackPanel>
                 </Grid>
             </Border>
@@ -181,7 +206,9 @@
 
         <!-- One selectable action tile; shared by the action grid and the common-phrase row. -->
         <DataTemplate x:Key="ActionOptionTileTemplate">
-            <Button Padding="16,7" HorizontalContentAlignment="Stretch"
+            <!-- MinHeight 统一 35：带快捷键徽标的方块内容高 19px、不带的只有 18px，
+                 差 1px 会让不同分类的方块高度看着不一样。 -->
+            <Button Padding="16,7" MinHeight="35" HorizontalContentAlignment="Stretch"
                     IsEnabled="{Binding IsAvailable}"
                     Click="OnActionOptionClick" Tag="{Binding Action}">
                 <Button.Style>
@@ -197,19 +224,29 @@
                     </Style>
                 </Button.Style>
                 <DockPanel LastChildFill="True">
-                    <Border DockPanel.Dock="Right" Background="{DynamicResource Palette_1D1F23}" CornerRadius="4" Padding="6,2" Margin="6,0,0,0"
+                    <Border DockPanel.Dock="Right" VerticalAlignment="Center" Background="{DynamicResource Palette_1D1F23}" CornerRadius="4" Padding="6,2" Margin="6,0,0,0"
                             Visibility="{Binding HasShortcutBadge, Converter={StaticResource BoolToVisibilityConverter}}">
                         <TextBlock Text="{Binding ShortcutBadge}" FontSize="11" Foreground="{DynamicResource Palette_A6ADB9}"/>
                     </Border>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <resources:Icon Kind="Check" Size="12" Foreground="{DynamicResource Palette_4DA6FF}" Margin="0,0,6,0" Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                        <resources:Icon Kind="Circle" Size="11" Foreground="{DynamicResource Palette_7A818D}" Margin="0,0,6,0"
-                                        Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}"/>
-                        <resources:Icon Kind="{Binding Glyph}" Size="13" Margin="0,0,7,0" VerticalAlignment="Center"
+                    <!-- 按钮内容靠 HorizontalContentAlignment="Stretch" 铺满整行、从左排起
+                         （见按钮模板 MacButtonBase）。碰见前面那个空心圆圈已去掉：没选中时
+                         什么都不画，但留出同样宽的格子，选中打勾时文字不会横跳。 -->
+                    <Grid VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                        </Grid.ColumnDefinitions>
+                        <Grid Grid.Column="0" Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <resources:Icon Kind="Check" Size="12" Foreground="{DynamicResource Palette_4DA6FF}"
+                                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                                            Visibility="{Binding IsSelected, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                        </Grid>
+                        <resources:Icon Grid.Column="1" Kind="{Binding Glyph}" Size="13" Margin="0,0,7,0" VerticalAlignment="Center"
                                         Foreground="{DynamicResource SecondaryTextBrush}"/>
-                        <TextBlock Text="{Binding DisplayName}" FontSize="12.5" Foreground="{DynamicResource PrimaryTextBrush}"
+                        <TextBlock Grid.Column="2" Text="{Binding DisplayName}" FontSize="12.5" Foreground="{DynamicResource PrimaryTextBrush}"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                    </StackPanel>
+                    </Grid>
                 </DockPanel>
             </Button>
         </DataTemplate>
@@ -264,9 +301,11 @@
                           Visibility="{Binding HasDevices, Converter={StaticResource BoolToVisibilityConverter}}">
                 <StackPanel Margin="0,0,4,16">
                     <!-- 按键卡片列表：每个键一张卡。两列是为了给三个按法标签留出宽度 ——
-                         三列时每张卡只剩 ~60px 给标签，长动作名（Ctrl+Enter 这类）必然被截断。 -->
+                         三列时每张卡只剩 ~60px 给标签，长动作名（Ctrl+Enter 这类）必然被截断。
+                         右边距用 -10 抵掉最后一列卡片自带的 10px 右外边距，卡片区右缘
+                         才跟下面的编辑卡片、恢复默认卡片对齐（以前短 10px）。 -->
                     <ItemsControl x:Name="MappingCardsControl" ItemsSource="{Binding CurrentMappings}"
-                                  ItemTemplate="{StaticResource MappingCardTemplate}" Margin="0,0,0,4">
+                                  ItemTemplate="{StaticResource MappingCardTemplate}" Margin="0,0,-10,4">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <UniformGrid Columns="2"/>
@@ -395,8 +434,11 @@
                                     </ItemsControl>
                                 </Border>
 
-                                <!-- Action Options Grid (every category except common phrases) -->
-                                <ItemsControl ItemsSource="{Binding VisibleActionOptions}" Margin="0,0,0,10"
+                                <!-- Action Options Grid (every category except common phrases)
+                                     Margin 右 -8 抵掉最后一列自带的 8px 右外边距，网格右缘才和
+                                     分类条、内联编辑框对齐；底部 2 加上条目自带的 8 = 到下一块 10px。
+                                     以前是 0,0,0,10，最后一列短 8px、底部空 18px。 -->
+                                <ItemsControl ItemsSource="{Binding VisibleActionOptions}" Margin="0,0,-8,2"
                                               ItemTemplate="{StaticResource ActionOptionTileTemplate}"
                                               Visibility="{Binding ShowGenericActionGrid, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <ItemsControl.ItemContainerStyle>

@@ -25,6 +25,11 @@
         <Setter Property="Padding" Value="14,6"/>
         <Setter Property="MinHeight" Value="28"/>
         <Setter Property="Cursor" Value="Hand"/>
+        <!-- 内容对齐：模板里的 ContentPresenter 跟随这两个属性，页面上写
+             HorizontalContentAlignment="Stretch" 才会真的生效（动作选项、常用语行
+             都靠它铺满整行、左对齐）。默认居中，保持普通的推按钮观感不变。 -->
+        <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
         <!-- 这里刻意不写 SnapsToDevicePixels：圆角按设备像素对齐会把曲线量化成台阶，
              1px 描边还会一半亮一半暗，看起来就是「圆角有锯齿」。平滑交给默认抗锯齿，
              整窗用 UseLayoutRounding 对齐布局边界即可。 -->
@@ -39,7 +44,8 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}">
                             <ContentPresenter x:Name="Content" Margin="{TemplateBinding Padding}"
-                                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
                                               RecognizesAccessKey="True"/>
                         </Border>
                     </Grid>

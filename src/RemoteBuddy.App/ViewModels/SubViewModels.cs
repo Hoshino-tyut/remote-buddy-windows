@@ -3,6 +3,7 @@
 
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.IO;
 using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -1431,6 +1432,12 @@ public partial class AboutViewModel : ObservableObject
     /// <summary>检测更新的动作。测试里换成假的，不真的连网。</summary>
     private readonly Func<string, CancellationToken, Task<UpdateCheckResult>> _updateChecker;
 
+    /// <summary>下载安装包的动作。测试里换成假的，不真的写盘。</summary>
+    private readonly Func<string, string, IProgress<int>?, CancellationToken, Task<long>> _downloadUpdateFile;
+
+    /// <summary>下载完后拉起安装程序。默认会安排本程序退出，测试里换成只记录路径。</summary>
+    private readonly Action<string> _launchInstaller;
+
     /// <summary>地址去掉协议头再显示，界面上少几个字符。</summary>
     public string ProjectHomeDisplay => ProjectHomeUrl["https://".Length..];
 
@@ -1476,13 +1483,32 @@ public partial class AboutViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanCheckUpdate))]
     private bool _isCheckingUpdate;
 
-    public bool CanCheckUpdate => !IsCheckingUpdate;
+    public bool CanCheckUpdate => !IsCheckingUpdate && !IsDownloadingUpdate;
 
     /// <summary>有新版本才显示下载按钮。</summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanDownloadUpdate))]
     private bool _updateAvailable;
 
+    /// <summary>正在下安装包。按钮跟着变灰，免得连点。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdate))]
+    [NotifyPropertyChangedFor(nameof(CanDownloadUpdate))]
+    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    private bool _isDownloadingUpdate;
+
+    /// <summary>安装包下载进度，0 到 100。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DownloadButtonText))]
+    private int _downloadProgress;
+
+    public bool CanDownloadUpdate => UpdateAvailable && !IsDownloadingUpdate;
+
+    public string DownloadButtonText => IsDownloadingUpdate ? $"正在下载 {DownloadProgress}%" : "下载新版本";
+
     private string? _updateDownloadUrl;
+    private string? _updateDownloadName;
+    private long? _updateDownloadBytes;
     private string? _updateReleasePage;
 
     public AboutViewModel() : this(null)
@@ -1500,11 +1526,15 @@ public partial class AboutViewModel : ObservableObject
         Action<string>? clipboardWriter = null,
         Action? openNewRemoteProbe = null,
         Action<string>? openUrl = null,
-        Func<string, CancellationToken, Task<UpdateCheckResult>>? updateChecker = null)
+        Func<string, CancellationToken, Task<UpdateCheckResult>>? updateChecker = null,
+        Func<string, string, IProgress<int>?, CancellationToken, Task<long>>? downloadUpdateFile = null,
+        Action<string>? launchInstaller = null)
     {
         _config = config;
         _openUrl = openUrl ?? OpenUrlInShell;
         _updateChecker = updateChecker ?? UpdateChecker.CheckAsync;
+        _downloadUpdateFile = downloadUpdateFile ?? UpdateInstaller.DownloadAsync;
+        _launchInstaller = launchInstaller ?? UpdateInstaller.LaunchAndExit;
         _diagnosticSnapshotProvider = diagnosticSnapshotProvider;
         _clipboardWriter = clipboardWriter ?? WriteTextToClipboard;
         _openNewRemoteProbe = openNewRemoteProbe;
@@ -1560,16 +1590,42 @@ public partial class AboutViewModel : ObservableObject
     /// 三家镜像并发问，最快的那个说话。慢的只记日志，不挡路。
     /// </summary>
     [RelayCommand]
-    private async Task CheckUpdateAsync()
+    private Task CheckUpdateAsync() => CheckUpdateCoreAsync(silent: false);
+
+    /// <summary>
+    /// 启动后后台悄悄问一次：发现新版本就把「关于」上的提示点亮，
+    /// 连不上或出错就当作没问过，不占用界面上的提示文字，也不弹窗。
+    /// </summary>
+    internal Task CheckUpdateSilentlyAsync() => CheckUpdateCoreAsync(silent: true);
+
+    private async Task CheckUpdateCoreAsync(bool silent)
     {
-        if (IsCheckingUpdate) return;
+        if (IsCheckingUpdate || IsDownloadingUpdate) return;
 
         IsCheckingUpdate = true;
-        UpdateStatus = "正在连三家仓库…";
+        if (!silent) UpdateStatus = "正在连三家仓库…";
         try
         {
             UpdateCheckResult result = await _updateChecker(AppVersion, CancellationToken.None).ConfigureAwait(true);
+
+            string probes = string.Join("；", result.Probes.Select(p => p.Ok
+                ? $"{p.Source.Label}={p.ElapsedMs}ms tag={p.Tag}"
+                : $"{p.Source.Label}=失败({p.Error})"));
+            AppLogger.Info($"检查更新：{probes}｜取版本={result.VersionSourceLabel}｜" +
+                           $"最新={result.LatestVersion ?? "未知"}｜当前={result.CurrentVersion}" +
+                           (silent ? "｜来源=启动后台检查" : string.Empty), "AboutViewModel");
+
+            if (result.FailureMessage != null)
+            {
+                if (silent) return;
+                UpdateAvailable = false;
+                UpdateStatus = result.FailureMessage;
+                return;
+            }
+
             _updateDownloadUrl = result.DownloadUrl;
+            _updateDownloadName = result.DownloadName;
+            _updateDownloadBytes = result.DownloadBytes;
             _updateReleasePage = result.Probes
                 .Where(p => p.Ok)
                 .OrderBy(p => p.ElapsedMs)
@@ -1577,22 +1633,16 @@ public partial class AboutViewModel : ObservableObject
                 .FirstOrDefault(page => !string.IsNullOrEmpty(page));
             UpdateAvailable = result.HasUpdate;
 
-            UpdateStatus = result.FailureMessage
-                ?? (result.HasUpdate
-                    ? $"有新版本 {result.LatestVersion}，{result.VersionSourceLabel} 最快"
-                    : $"已是最新 · {result.VersionSourceLabel} {result.VersionLatencyMs} 毫秒");
-
-            string probes = string.Join("；", result.Probes.Select(p => p.Ok
-                ? $"{p.Source.Label}={p.ElapsedMs}ms tag={p.Tag}"
-                : $"{p.Source.Label}=失败({p.Error})"));
-            AppLogger.Info($"检查更新：{probes}｜取版本={result.VersionSourceLabel}｜" +
-                           $"最新={result.LatestVersion ?? "未知"}｜当前={result.CurrentVersion}", "AboutViewModel");
+            UpdateStatus = result.HasUpdate
+                ? $"有新版本 {result.LatestVersion}，{result.VersionSourceLabel} 最快"
+                : $"已是最新 · {result.VersionSourceLabel} {result.VersionLatencyMs} 毫秒";
         }
         catch (Exception ex)
         {
+            AppLogger.Warn($"检查更新出错：{ex.Message}", "AboutViewModel");
+            if (silent) return;
             UpdateAvailable = false;
             UpdateStatus = $"检查更新失败：{ex.Message}";
-            AppLogger.Warn($"检查更新出错：{ex.Message}", "AboutViewModel");
         }
         finally
         {
@@ -1600,10 +1650,83 @@ public partial class AboutViewModel : ObservableObject
         }
     }
 
-    /// <summary>没有安装包直链时退到发行版页面，别的镜像只放源码。</summary>
+    /// <summary>
+    /// 有安装包就在程序里直接下，下完拉起安装；没有安装包直链或只有绿色版时退回浏览器。
+    /// </summary>
     [RelayCommand]
-    private void DownloadUpdate() =>
-        _openUrl(_updateDownloadUrl ?? _updateReleasePage ?? ProjectHomeUrl);
+    private async Task DownloadUpdateAsync()
+    {
+        if (IsDownloadingUpdate || IsCheckingUpdate) return;
+
+        string? url = _updateDownloadUrl;
+        if (string.IsNullOrEmpty(url))
+        {
+            // 没有安装包直链时退到发行版页面，别的镜像只放源码。
+            _openUrl(_updateReleasePage ?? ProjectHomeUrl);
+            return;
+        }
+
+        if (!IsSetupInstaller(url, _updateDownloadName))
+        {
+            // 绿色压缩包没有安装器可唤起，交给浏览器下载。
+            _openUrl(url);
+            return;
+        }
+
+        string fileName = ResolveDownloadFileName(url, _updateDownloadName);
+        string targetPath = Path.Combine(UpdateInstaller.DownloadDirectory, fileName);
+        IsDownloadingUpdate = true;
+        DownloadProgress = 0;
+        UpdateStatus = "正在下载新版本…";
+        try
+        {
+            var progress = new Progress<int>(percent => DownloadProgress = Math.Clamp(percent, 0, 100));
+            long bytes = await _downloadUpdateFile(url, targetPath, progress, CancellationToken.None).ConfigureAwait(true);
+
+            if (_updateDownloadBytes is > 0 && bytes != _updateDownloadBytes.Value)
+            {
+                throw new IOException($"安装包大小不对：应为 {_updateDownloadBytes.Value} 字节，实际 {bytes} 字节");
+            }
+
+            AppLogger.Info($"新版本安装包已下载：{fileName}（{bytes} 字节），准备启动安装", "AboutViewModel");
+            UpdateStatus = "下载完成，正在启动安装…";
+            try
+            {
+                _launchInstaller(targetPath);
+            }
+            catch (Exception ex)
+            {
+                UpdateStatus = $"下载好了，但启动安装程序失败：{ex.Message}";
+                AppLogger.Warn($"启动安装程序失败：{ex.Message}", "AboutViewModel");
+            }
+        }
+        catch (Exception ex)
+        {
+            UpdateStatus = $"下载失败：{ex.Message}";
+            AppLogger.Warn($"下载新版本失败：{ex.Message}", "AboutViewModel");
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+        }
+    }
+
+    /// <summary>是不是带安装器的安装包；只有它下载完能直接唤起安装。</summary>
+    internal static bool IsSetupInstaller(string url, string? fileName) =>
+        ResolveDownloadFileName(url, fileName).EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>从发行版附件名或下载地址里取文件名，去掉路径部分，防止写到别的目录。</summary>
+    internal static string ResolveDownloadFileName(string url, string? fileName)
+    {
+        string? raw = fileName;
+        if (string.IsNullOrWhiteSpace(raw) && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            raw = Uri.UnescapeDataString(uri.AbsolutePath);
+        }
+
+        string name = string.IsNullOrWhiteSpace(raw) ? string.Empty : Path.GetFileName(raw.Replace('\\', '/'));
+        return string.IsNullOrWhiteSpace(name) || name is "." or ".." ? "RemoteBuddy-setup.exe" : name;
+    }
 
     /// <summary>
     /// 交给桌面 Explorer 打开，浏览器就不会继承本程序的管理员令牌。

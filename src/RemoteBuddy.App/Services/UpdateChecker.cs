@@ -22,7 +22,9 @@ internal sealed record UpdateProbe(
     string? Tag,
     string? BinaryUrl,
     string? ReleasePage,
-    string? Error);
+    string? Error,
+    string? BinaryName = null,
+    long? BinarySize = null);
 
 internal sealed record UpdateCheckResult(
     string CurrentVersion,
@@ -33,7 +35,9 @@ internal sealed record UpdateCheckResult(
     string? DownloadUrl,
     string? DownloadSourceLabel,
     IReadOnlyList<UpdateProbe> Probes,
-    string? FailureMessage);
+    string? FailureMessage,
+    string? DownloadName = null,
+    long? DownloadBytes = null);
 
 /// <summary>
 /// 检测更新：三个镜像同时问，谁先答上来用谁的。
@@ -106,7 +110,8 @@ internal static class UpdateChecker
             }
 
             return new UpdateProbe(source, true, clock.ElapsedMilliseconds,
-                release.Tag, release.BinaryUrl, release.PageUrl, null);
+                release.Tag, release.BinaryUrl, release.PageUrl, null,
+                release.BinaryName, release.BinarySize);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -160,14 +165,23 @@ internal static class UpdateChecker
             download?.BinaryUrl,
             download?.Source.Label,
             probes,
-            null);
+            null,
+            download?.BinaryName,
+            download?.BinarySize);
     }
 }
 
 /// <summary>发行版 JSON 的解析。三家字段名一致，差异只在 GitCode 没有 html_url。</summary>
 internal static class ReleaseParser
 {
-    internal sealed record Release(string Tag, string? BinaryUrl, string? PageUrl);
+    internal sealed record Release(
+        string Tag,
+        string? BinaryUrl,
+        string? PageUrl,
+        string? BinaryName = null,
+        long? BinarySize = null);
+
+    private sealed record BinaryAsset(string Url, string Name, long? Size);
 
     /// <summary>发布件的文件名固定这么起，源码归档（v26.12.10.43.zip 之类）不算。</summary>
     private const string BinaryPrefix = "RemoteBuddy-";
@@ -188,7 +202,8 @@ internal static class ReleaseParser
             string? page = root.TryGetProperty("html_url", out var html) ? html.GetString() : null;
             page ??= homeUrl.TrimEnd('/') + "/releases/tag/" + tag;
 
-            return new Release(tag, PickBinary(root), page);
+            var binary = PickBinary(root);
+            return new Release(tag, binary?.Url, page, binary?.Name, binary?.Size);
         }
         catch (JsonException)
         {
@@ -199,14 +214,14 @@ internal static class ReleaseParser
     /// <summary>
     /// 优先安装包，其次绿色版。GitHub 上两者都有，Gitee 也有，GitCode 只有源码归档。
     /// </summary>
-    internal static string? PickBinary(JsonElement root)
+    private static BinaryAsset? PickBinary(JsonElement root)
     {
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
 
-        string? portable = null;
+        BinaryAsset? portable = null;
         foreach (var asset in assets.EnumerateArray())
         {
             if (asset.ValueKind != JsonValueKind.Object) continue;
@@ -218,8 +233,21 @@ internal static class ReleaseParser
             string? url = urlElement.GetString();
             if (string.IsNullOrEmpty(url)) continue;
 
-            if (name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase)) return url;
-            if (name.EndsWith("-portable.zip", StringComparison.OrdinalIgnoreCase)) portable ??= url;
+            long? size = null;
+            if (asset.TryGetProperty("size", out var sizeElement) &&
+                sizeElement.ValueKind == JsonValueKind.Number &&
+                sizeElement.TryGetInt64(out long parsedSize) &&
+                parsedSize > 0)
+            {
+                size = parsedSize;
+            }
+
+            if (name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return new BinaryAsset(url, name, size);
+            }
+
+            portable ??= new BinaryAsset(url, name, size);
         }
 
         return portable;

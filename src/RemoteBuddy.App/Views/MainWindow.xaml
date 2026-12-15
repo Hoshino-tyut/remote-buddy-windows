@@ -147,9 +147,18 @@
                                     <ColumnDefinition Width="22"/>
                                     <ColumnDefinition Width="10"/>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <resources:Icon Kind="Info" Style="{StaticResource NavIconColumnStyle}"/>
                                 <TextBlock Text="关于" Style="{StaticResource NavLabelStyle}"/>
+                                <!-- 有新版本时亮一个红点标签，点进关于页就能直接下载 -->
+                                <Border Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right"
+                                        Margin="6,0,0,0" Padding="5,1" CornerRadius="7"
+                                        Background="{DynamicResource Palette_FF6666}"
+                                        ToolTip="有新版本可以下载"
+                                        Visibility="{Binding AboutVm.UpdateAvailable, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <TextBlock Text="新" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
+                                </Border>
                             </Grid>
                         </Button>
                     </StackPanel>

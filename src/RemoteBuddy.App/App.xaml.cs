@@ -371,6 +371,10 @@ public partial class App : Application
         _mainViewModel.ShowVoiceShortcutStartupNotice();
         AppLogger.Info("Application startup sequence completed successfully", "App");
 
+        // 启动后后台悄悄问一次有没有新版本：有就把侧栏「关于」上的提示点亮。
+        // 失败只在日志里留一句，不占用界面提示，也不挡启动。
+        _ = _mainViewModel.AboutVm.CheckUpdateSilentlyAsync();
+
         // 界面已经交给用户了，语音模型在后台慢慢加载，就绪后再挂上去。
         _ = LoadSpeechRecognizerAsync();
 

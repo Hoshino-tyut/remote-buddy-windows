@@ -138,7 +138,7 @@
 
                         <DockPanel VerticalAlignment="Center" Margin="0,0,10,0">
                             <resources:Icon Kind="Star" DockPanel.Dock="Left" Style="{StaticResource StatusIconStyle}" Margin="0,0,7,0"/>
-                            <TextBlock Text="{Binding ProjectHomeDisplay}" FontSize="12" VerticalAlignment="Center"
+                            <TextBlock Text="Gitee · GitHub · GitCode，点开选一个" FontSize="12" VerticalAlignment="Center"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextTrimming="CharacterEllipsis"/>
                         </DockPanel>
@@ -158,7 +158,7 @@
 
                         <DockPanel VerticalAlignment="Center" Margin="0,0,10,0">
                             <resources:Icon Kind="Info" DockPanel.Dock="Left" Style="{StaticResource StatusIconStyle}" Margin="0,0,7,0"/>
-                            <TextBlock Text="遇到问题、想要新功能，去仓库提" FontSize="12" VerticalAlignment="Center"
+                            <TextBlock Text="遇到问题、想要新功能，点开选个仓库提" FontSize="12" VerticalAlignment="Center"
                                        Foreground="{DynamicResource SecondaryTextBrush}"
                                        TextTrimming="CharacterEllipsis"/>
                         </DockPanel>

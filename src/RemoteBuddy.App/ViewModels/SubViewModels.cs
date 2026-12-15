@@ -1417,11 +1417,25 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
 }
 
 
+/// <summary>对外公开的仓库入口。首页与问题反馈都先让用户在这三个里选。</summary>
+internal sealed record RepositoryLink(string Id, string Label, string Hint, string HomeUrl)
+{
+    public string IssuesUrl => HomeUrl.TrimEnd('/') + "/issues";
+}
+
 public partial class AboutViewModel : ObservableObject
 {
     // 对外发布的唯一入口。写死在这里，别处不要重复拼字符串。
     internal const string ProjectHomeUrl = "https://github.com/dimonwei/remote-buddy-windows";
     internal const string IssueTrackerUrl = ProjectHomeUrl + "/issues";
+
+    /// <summary>三个平台的仓库地址，顺序按界面上展示的顺序固定。</summary>
+    internal static readonly IReadOnlyList<RepositoryLink> Repositories =
+    [
+        new("gitee", "Gitee", "国内访问快，下载首选", "https://gitee.com/dimonwei/remote-buddy-windows"),
+        new("github", "GitHub", "海外主仓库，功能与反馈最全", ProjectHomeUrl),
+        new("gitcode", "GitCode", "国内代码镜像", "https://gitcode.com/DIMONVIC/remote-buddy-windows"),
+    ];
 
     private readonly ConfigService? _config;
     private readonly Func<WindowsDiagnosticSnapshot>? _diagnosticSnapshotProvider;
@@ -1437,6 +1451,9 @@ public partial class AboutViewModel : ObservableObject
 
     /// <summary>下载完后拉起安装程序。默认会安排本程序退出，测试里换成只记录路径。</summary>
     private readonly Action<string> _launchInstaller;
+
+    /// <summary>选仓库的弹窗。参数是标题与是不是提问题，返回选中的地址（取消为 null）。</summary>
+    private readonly Func<string, bool, string?> _chooseRepository;
 
     /// <summary>地址去掉协议头再显示，界面上少几个字符。</summary>
     public string ProjectHomeDisplay => ProjectHomeUrl["https://".Length..];
@@ -1528,13 +1545,15 @@ public partial class AboutViewModel : ObservableObject
         Action<string>? openUrl = null,
         Func<string, CancellationToken, Task<UpdateCheckResult>>? updateChecker = null,
         Func<string, string, IProgress<int>?, CancellationToken, Task<long>>? downloadUpdateFile = null,
-        Action<string>? launchInstaller = null)
+        Action<string>? launchInstaller = null,
+        Func<string, bool, string?>? chooseRepository = null)
     {
         _config = config;
         _openUrl = openUrl ?? OpenUrlInShell;
         _updateChecker = updateChecker ?? UpdateChecker.CheckAsync;
         _downloadUpdateFile = downloadUpdateFile ?? UpdateInstaller.DownloadAsync;
         _launchInstaller = launchInstaller ?? UpdateInstaller.LaunchAndExit;
+        _chooseRepository = chooseRepository ?? ChooseRepositoryInDialog;
         _diagnosticSnapshotProvider = diagnosticSnapshotProvider;
         _clipboardWriter = clipboardWriter ?? WriteTextToClipboard;
         _openNewRemoteProbe = openNewRemoteProbe;
@@ -1581,10 +1600,40 @@ public partial class AboutViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void OpenProjectHome() => _openUrl(ProjectHomeUrl);
+    public void OpenProjectHome() => OpenChosenRepository("打开仓库", issueTracker: false);
 
     [RelayCommand]
-    public void OpenIssueTracker() => _openUrl(IssueTrackerUrl);
+    public void OpenIssueTracker() => OpenChosenRepository("提个问题", issueTracker: true);
+
+    /// <summary>先弹窗让用户挑一个仓库，再交给浏览器打开；取消就什么都不做。</summary>
+    private void OpenChosenRepository(string title, bool issueTracker)
+    {
+        string? url = _chooseRepository(title, issueTracker);
+        if (!string.IsNullOrEmpty(url))
+        {
+            _openUrl(url);
+        }
+    }
+
+    /// <summary>
+    /// 弹出仓库选择小窗。关掉或出错都不打开任何链接。
+    /// </summary>
+    private static string? ChooseRepositoryInDialog(string title, bool issueTracker)
+    {
+        try
+        {
+            var dialog = new Views.RepositoryChoiceWindow(title, issueTracker)
+            {
+                Owner = System.Windows.Application.Current?.MainWindow is System.Windows.Window owner ? owner : null,
+            };
+            return dialog.ShowDialog() == true ? dialog.SelectedUrl : null;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn($"打开仓库选择窗口失败：{ex.Message}", "AboutViewModel");
+            return null;
+        }
+    }
 
     /// <summary>
     /// 三家镜像并发问，最快的那个说话。慢的只记日志，不挡路。
@@ -1633,8 +1682,10 @@ public partial class AboutViewModel : ObservableObject
                 .FirstOrDefault(page => !string.IsNullOrEmpty(page));
             UpdateAvailable = result.HasUpdate;
 
+            // 下载也走最快的那个有安装包的镜像，和版本号一样是「谁快听谁的」。
+            string fastestDownload = result.DownloadSourceLabel ?? result.VersionSourceLabel ?? "仓库";
             UpdateStatus = result.HasUpdate
-                ? $"有新版本 {result.LatestVersion}，{result.VersionSourceLabel} 最快"
+                ? $"有新版本 {result.LatestVersion}，将从 {fastestDownload} 下载"
                 : $"已是最新 · {result.VersionSourceLabel} {result.VersionLatencyMs} 毫秒";
         }
         catch (Exception ex)

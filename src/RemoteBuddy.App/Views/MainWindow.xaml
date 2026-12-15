@@ -40,21 +40,24 @@
         <Border x:Name="SidebarHost" Grid.Column="0" Background="{DynamicResource SidebarBackgroundBrush}" BorderBrush="{DynamicResource BorderColorBrush}" BorderThickness="0,0,1,0">
             <DockPanel LastChildFill="True">
                 <!-- 应用名：左边图标，右边两行名字（macOS 侧栏顶部就是这个排法）。
-                     图标用 1024×1024 的 app.png 缩到 30px，缩小时走 HighQuality，
+                     图标用 1024×1024 的 app.png 缩到 40px，缩小时走 HighQuality，
                      否则小尺寸会糊成一块色块。两行文字比图标略高，两边都按
-                     垂直居中摆，看着才是一条水平中线上的东西。 -->
-                <DockPanel DockPanel.Dock="Top" Margin="20,44,20,16" LastChildFill="True">
-                    <Image DockPanel.Dock="Left" Source="/Resources/app.png" Width="30" Height="30"
-                           Margin="0,0,11,0" VerticalAlignment="Center"
+                     垂直居中摆，看着才是一条水平中线上的东西。
+                     顶部只留 30（标题栏高 40）：再往上空一大截会显得标题飘着。 -->
+                <DockPanel DockPanel.Dock="Top" Margin="20,30,20,14" LastChildFill="True">
+                    <Image DockPanel.Dock="Left" Source="/Resources/app.png" Width="40" Height="40"
+                           Margin="0,0,12,0" VerticalAlignment="Center"
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <StackPanel VerticalAlignment="Center">
-                        <TextBlock Text="Remote Buddy" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                        <TextBlock Text="遥控搭子" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,2,0,0"/>
+                        <TextBlock Text="Remote Buddy" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                        <TextBlock Text="遥控搭子" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,3,0,0"/>
                     </StackPanel>
                 </DockPanel>
 
-                <!-- 底部：麦克风图标 + 音频条。图标绿=连着，条子在动=在听。 -->
-                <Grid DockPanel.Dock="Bottom" Margin="20,10,20,20" Height="30"
+                <!-- 底部：麦克风图标 + 音频条。图标绿=连着，条子在动=在听。
+                     左右边距 10 与上方导航项对齐（导航按钮宽 220），
+                     音频条拉满剩余宽度，整行左右边缘和选项齐平。 -->
+                <Grid DockPanel.Dock="Bottom" Margin="10,10,10,20" Height="30"
                       ToolTip="{Binding EtwIndicatorText}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
@@ -62,7 +65,7 @@
                     </Grid.ColumnDefinitions>
                     <resources:Icon Kind="Microphone" Grid.Column="0" Size="21" Margin="0,0,9,0" Foreground="{Binding IsConnected, Converter={StaticResource BoolToBrushConverter}}" VerticalAlignment="Center"/>
                     <ProgressBar Grid.Column="1" Style="{StaticResource AudioLevelBarStyle}"
-                                 Width="92" HorizontalAlignment="Left"
+                                 HorizontalAlignment="Stretch"
                                  Value="{Binding CurrentAudioLevel, Mode=OneWay}"
                                  Minimum="0" Maximum="1" VerticalAlignment="Center"
                                  Background="{DynamicResource Palette_222}"

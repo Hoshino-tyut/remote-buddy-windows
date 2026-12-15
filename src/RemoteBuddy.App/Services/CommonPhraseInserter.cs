@@ -51,14 +51,23 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
     private static readonly TimeSpan RetryRestoreDelay = TimeSpan.FromMilliseconds(150);
     private const int MaxRestoreRetries = 4;
 
+    // 把别的窗口叫回前台之后要留一点时间让激活真的落地，紧接着取的焦点才是新的。
+    internal static int ActivationSettleMilliseconds { get; set; } = 120;
+
     private readonly IClipboardAccess _clipboard;
     private readonly Func<bool> _sendPasteShortcut;
     private readonly Func<CommonPhraseTarget?> _captureTarget;
     private readonly Func<CommonPhraseTarget, bool> _isTargetActive;
     private readonly Action<TimeSpan, Action> _scheduleRestore;
+    private readonly Func<nint, bool> _activateTarget;
+    private readonly Func<nint, bool> _isWindowValid;
     private readonly TimeSpan _restoreDelay;
     private readonly object _pasteLock = new();
     private ClipboardPasteLease? _pendingRestore;
+
+    // 上一次「不是我们自己的」前台窗口。用户点过界面再按语音键时，前台已经是我们自己的窗口，
+    // 靠它把文字送回用户原来在用的那个程序。
+    private nint _lastExternalWindow;
 
     public WindowsCommonPhraseInserter()
         : this(
@@ -77,13 +86,17 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         Func<CommonPhraseTarget?> captureTarget,
         Func<CommonPhraseTarget, bool> isTargetActive,
         Action<TimeSpan, Action> scheduleRestore,
-        TimeSpan? restoreDelay = null)
+        TimeSpan? restoreDelay = null,
+        Func<nint, bool>? activateTarget = null,
+        Func<nint, bool>? isWindowValid = null)
     {
         _clipboard = clipboard;
         _sendPasteShortcut = sendPasteShortcut;
         _captureTarget = captureTarget;
         _isTargetActive = isTargetActive;
         _scheduleRestore = scheduleRestore;
+        _activateTarget = activateTarget ?? ActivateWindow;
+        _isWindowValid = isWindowValid ?? IsWindow;
         _restoreDelay = restoreDelay ?? DefaultRestoreDelay;
     }
 
@@ -93,14 +106,48 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         return text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n");
     }
 
-    public CommonPhraseTarget? CaptureTarget() => _captureTarget();
+    public CommonPhraseTarget? CaptureTarget()
+    {
+        var target = _captureTarget();
+        if (target is not null)
+        {
+            _lastExternalWindow = target.WindowHandle;
+            return target;
+        }
+
+        // 前台是我们自己的窗口（用户刚点过界面）时，上面那次捕获会故意返回空。
+        // 用户其实还停在刚才那个程序里：把它叫回前台再锁一次，这一句才不会白说。
+        if (_lastExternalWindow == 0 || !_isWindowValid(_lastExternalWindow)) return null;
+        if (!_activateTarget(_lastExternalWindow)) return null;
+        if (ActivationSettleMilliseconds > 0) Thread.Sleep(ActivationSettleMilliseconds);
+
+        var restored = _captureTarget();
+        if (restored is not null)
+        {
+            _lastExternalWindow = restored.WindowHandle;
+            AppLogger.Info($"语音会话开始时前台是本程序窗口，已把上一个窗口叫回前台（进程 {restored.ProcessId}）", "CommonPhraseInserter");
+        }
+        return restored;
+    }
 
     public bool IsTargetActive(CommonPhraseTarget target) => _isTargetActive(target);
+
+    /// <summary>
+    /// 目标窗口还在、但前台被别的窗口占着时，把它叫回前台。
+    /// 光判定「不活跃」就放弃，等于把「用户点过我们的界面」判成一次白说。
+    /// </summary>
+    private bool EnsureTargetForeground(CommonPhraseTarget target)
+    {
+        if (IsTargetActive(target)) return true;
+        if (!_activateTarget(target.WindowHandle)) return false;
+        if (ActivationSettleMilliseconds > 0) Thread.Sleep(ActivationSettleMilliseconds);
+        return IsTargetActive(target);
+    }
 
     public bool InsertText(string text, CommonPhraseTarget? expectedTarget = null)
     {
         if (string.IsNullOrEmpty(text)) return false;
-        if (expectedTarget != null && !IsTargetActive(expectedTarget)) return false;
+        if (expectedTarget != null && !EnsureTargetForeground(expectedTarget)) return false;
 
         string normalized = NormalizeClipboardText(text);
         lock (_pasteLock)
@@ -114,7 +161,7 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
                 return false;
             }
 
-            if (expectedTarget != null && !IsTargetActive(expectedTarget))
+            if (expectedTarget != null && !EnsureTargetForeground(expectedTarget))
             {
                 RestoreClipboard(lease, MaxRestoreRetries);
                 AppLogger.Info("Common phrase insertion cancelled: foreground target changed before paste", "CommonPhraseInserter");
@@ -208,6 +255,13 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
             FocusedElementRuntimeId: available && !string.IsNullOrEmpty(runtimeId) ? runtimeId : null);
     }
 
+    private static bool ActivateWindow(nint hwnd)
+    {
+        if (hwnd == 0 || !IsWindow(hwnd)) return false;
+        if (GetForegroundWindow() == hwnd) return true;
+        return SetForegroundWindow(hwnd);
+    }
+
     private static bool IsTargetActiveImpl(CommonPhraseTarget target)
     {
         nint currentHwnd = GetForegroundWindow();
@@ -291,6 +345,12 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
 
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(nint hWnd);
 
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint hWnd, out uint processId);

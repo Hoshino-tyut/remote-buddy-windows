@@ -197,16 +197,8 @@ public partial class App : Application
             if (!mutex.WaitOne(elevationRelaunch ? TimeSpan.FromSeconds(15) : TimeSpan.Zero))
             {
                 mutex.Dispose();
-                try
-                {
-                    if (EventWaitHandle.TryOpenExisting(ShowWindowEventName, out var showEvent))
-                    {
-                        using (showEvent) showEvent.Set();
-                    }
-                }
-                // 通知不到已有实例也无所谓：这次本来就要退出，用户自己去托盘点开就行。
-                catch { }
-                AppLogger.Info("Remote Buddy is already running in this Windows session; signaled window restore.", "App");
+                bool signaled = SignalExistingInstance(ShowWindowEventName);
+                AppLogger.Info($"Remote Buddy is already running in this Windows session; signaled window restore={signaled}.", "App");
                 Shutdown(0);
                 return;
             }
@@ -308,7 +300,7 @@ public partial class App : Application
                             }
                         });
                     }
-                    catch { }
+                    catch { /* 清理路径：失败可忽略 */ }
                 },
                 null,
                 Timeout.Infinite,
@@ -419,27 +411,76 @@ public partial class App : Application
         {
             await Dispatcher.InvokeAsync(() =>
             {
-                // 核对期间用户动过开关：以他的动作为准，别拿启动时那份意图覆盖。
-                if ((_configService?.Current.LaunchAtStartup ?? false) != desired) return;
-
-                if (ok)
+                bool current = _configService?.Current.LaunchAtStartup ?? false;
+                switch (DecideStartupReconcile(desired, current, ok))
                 {
-                    if (!desired && _configService is not null)
-                    {
-                        // 配置说关、系统里也确实清了，这次清理就不必再做了。
-                        _configService.Update(cfg => cfg.StartupEntryCleanupDone = true);
-                    }
+                    case StartupReconcileAction.IgnoreUserChanged:
+                        // 核对期间用户动过开关：以他的动作为准，别拿启动时那份意图覆盖。
+                        return;
 
-                    return;
+                    case StartupReconcileAction.MarkCleanupDone:
+                        _configService?.Update(cfg => cfg.StartupEntryCleanupDone = true);
+                        return;
+
+                    case StartupReconcileAction.ReportUnavailable:
+                        _mainViewModel?.GeneralVm.ReportStartupRegistrationUnavailable(desired);
+                        return;
+
+                    default:
+                        return;
                 }
-
-                _mainViewModel?.GeneralVm.ReportStartupRegistrationUnavailable(desired);
             });
         }
         catch (Exception ex)
         {
             AppLogger.Error($"开机自启核对结果回写界面失败：{ex.Message}", ex, "App");
         }
+    }
+
+    internal enum StartupReconcileAction
+    {
+        /// <summary>核对期间用户动过开关，不拿启动时那份意图覆盖。</summary>
+        IgnoreUserChanged,
+        /// <summary>系统状态与配置一致，无需回写。</summary>
+        Confirmed,
+        /// <summary>配置说关、系统里也确实清了，记下清理已完成。</summary>
+        MarkCleanupDone,
+        /// <summary>没对上，如实把开关拨到真实状态并给一句原因。</summary>
+        ReportUnavailable,
+    }
+
+    /// <summary>
+    /// 开机自启核对的回写决策（纯函数，单测直接喂数据）。
+    ///
+    /// 三条规则：
+    /// 1. 核对期间用户改过开关 → 以用户的动作为准，什么都不做。
+    /// 2. 核对成功：关着 → 记清理完成；开着 → 一致，不用动。
+    /// 3. 核对失败 → 把真实状态告诉界面，别让开关继续说「开」。
+    /// </summary>
+    internal static StartupReconcileAction DecideStartupReconcile(bool desiredAtStartup, bool currentSetting, bool reconcileSucceeded)
+    {
+        if (currentSetting != desiredAtStartup) return StartupReconcileAction.IgnoreUserChanged;
+        if (!reconcileSucceeded) return StartupReconcileAction.ReportUnavailable;
+        return desiredAtStartup ? StartupReconcileAction.Confirmed : StartupReconcileAction.MarkCleanupDone;
+    }
+
+    /// <summary>
+    /// 通知已在运行的主实例把窗口复原。
+    /// 事件打不开不算错：本次本来就要退出，用户自己去托盘点开就行。
+    /// </summary>
+    internal static bool SignalExistingInstance(string eventName)
+    {
+        try
+        {
+            if (EventWaitHandle.TryOpenExisting(eventName, out var showEvent))
+            {
+                using (showEvent) showEvent.Set();
+                return true;
+            }
+        }
+        // 通知不到已有实例也无所谓：这次本来就要退出，用户自己去托盘点开就行。
+        catch { }
+        return false;
     }
 
     private async Task LoadSpeechRecognizerAsync()
@@ -675,10 +716,20 @@ public partial class App : Application
         }
     }
 
-    private void ReleaseKeysOnCrash()
+    private void ReleaseKeysOnCrash() =>
+        ReleaseHeldKeysSafely(
+            NativeInputSender.ReleaseAllHeldSyntheticKeys,
+            _mainViewModel is null ? null : _mainViewModel.ReleaseVoiceKeysOnCrash);
+
+    /// <summary>
+    /// 崩溃路径上把按住的键放掉。两边各自兜底：前一边抛了也要走后一边，
+    /// 否则「合成键没松开」和「语音键没松开」会互相带走。
+    /// 单测用 Actions 注入，验证的是「一侧抛异常另一侧照常执行」。
+    /// </summary>
+    internal static void ReleaseHeldKeysSafely(Action releaseSyntheticKeys, Action? releaseVoiceKeys)
     {
-        try { NativeInputSender.ReleaseAllHeldSyntheticKeys(); } catch { }
-        try { _mainViewModel?.ReleaseVoiceKeysOnCrash(); } catch { }
+        try { releaseSyntheticKeys(); } catch { }
+        try { releaseVoiceKeys?.Invoke(); } catch { /* 清理路径：失败可忽略 */ }
     }
 
     internal void OnSystemColorModeChanged()
@@ -829,7 +880,7 @@ public partial class App : Application
         }
         finally
         {
-            try { window?.Close(); } catch { }
+            try { window?.Close(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -844,7 +895,7 @@ public partial class App : Application
         _mainViewModel?.Dispose();
         _bluetoothManager?.Dispose();
         AppLogger.Flush();
-        try { _instanceMutex?.ReleaseMutex(); } catch { }
+        try { _instanceMutex?.ReleaseMutex(); } catch { /* 清理路径：失败可忽略 */ }
         _instanceMutex?.Dispose();
         base.OnExit(e);
     }

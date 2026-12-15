@@ -281,6 +281,7 @@ internal sealed class WinRtBluetoothConnectionWatcher : IDisposable
         }
         catch
         {
+            // 清理时停止设备监视器失败可忽略：对象随后即被丢弃，异常不能打断 Dispose。
         }
     }
 
@@ -300,7 +301,7 @@ internal sealed class WinRtBluetoothConnectionWatcher : IDisposable
 
         foreach (var radio in radios)
         {
-            try { radio.StateChanged -= OnRadioStateChanged; } catch { }
+            try { radio.StateChanged -= OnRadioStateChanged; } catch { /* 清理路径：失败可忽略 */ }
         }
         _idToAddress.Clear();
     }

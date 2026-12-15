@@ -185,16 +185,10 @@ public sealed class LocalVoiceInputService
         // 那会把 _capturedTarget 换成新窗口。取走之后再识别，上一段文字才不会打进新窗口。
         var target = _capturedTarget;
         _capturedTarget = null;
-        return RunSession(target, continuousSegment: false);
+        return RunSession(target);
     }
 
-    /// <summary>
-    /// 连续模式专用：把累积的这一段识别上屏，会话继续。
-    /// 与 <see cref="EndSession"/> 的唯一区别是不释放目标窗口 —— 释放了，后面每一段都无处可打。
-    /// </summary>
-    public VoiceInputResult RecognizeSegment() => RunSession(_capturedTarget, continuousSegment: true);
-
-    private VoiceInputResult RunSession(CommonPhraseTarget? target, bool continuousSegment)
+    private VoiceInputResult RunSession(CommonPhraseTarget? target)
     {
         long startTicks = Stopwatch.GetTimestamp();
 
@@ -212,7 +206,6 @@ public sealed class LocalVoiceInputService
                 VoiceSessionSummary.Format(
                     _sessionId,
                     _triggerMode,
-                    continuousSegment,
                     new VoiceSessionTiming(totalMs, waitMs, decodeMs, injectMs),
                     targetLockedAtStart: target is not null,
                     result.Outcome,
@@ -221,11 +214,8 @@ public sealed class LocalVoiceInputService
                 "LocalVoiceInput");
         }
 
-        if (!continuousSegment)
-        {
-            _sessionActive = false;
-            _releaseTicks = 0;
-        }
+        _sessionActive = false;
+        _releaseTicks = 0;
 
         return result;
     }
@@ -281,7 +271,9 @@ public sealed class LocalVoiceInputService
             return (new VoiceInputResult(string.Empty, VoiceInputOutcome.NoSpeech, false, reason), decodeMs, 0);
         }
 
-        AppLogger.Info($"语音识别完成，共 {text.Length} 字：{text}", "LocalVoiceInput");
+        // 只记长度不记内容：转写文本属于用户口述内容，写进日志就会随「复制诊断」外泄。
+        // 只记长度不记内容：转写文本属于用户口述内容，写进日志就会随「复制诊断」外泄。
+        AppLogger.Info($"语音识别完成，共 {text.Length} 字", "LocalVoiceInput");
 
         bool inserted;
         long injectStart = Stopwatch.GetTimestamp();
@@ -292,14 +284,14 @@ public sealed class LocalVoiceInputService
         catch (Exception ex)
         {
             int failedInjectMs = ElapsedMs(injectStart, Stopwatch.GetTimestamp());
-            AppLogger.Error($"文字注入失败（识别结果：{text}）", ex, "LocalVoiceInput");
+            AppLogger.Error($"文字注入失败（识别结果共 {text.Length} 字）", ex, "LocalVoiceInput");
             return (new VoiceInputResult(text, VoiceInputOutcome.InsertFailed, false), decodeMs, failedInjectMs);
         }
 
         if (!inserted)
         {
             int failedInjectMs = ElapsedMs(injectStart, Stopwatch.GetTimestamp());
-            AppLogger.Warn($"文字注入未成功，可能是目标窗口已切换（识别结果：{text}）", "LocalVoiceInput");
+            AppLogger.Warn($"文字注入未成功，可能是目标窗口已切换（识别结果共 {text.Length} 字）", "LocalVoiceInput");
             return (new VoiceInputResult(text, VoiceInputOutcome.InsertFailed, false), decodeMs, failedInjectMs);
         }
 

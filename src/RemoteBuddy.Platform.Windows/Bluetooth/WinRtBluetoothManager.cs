@@ -442,7 +442,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                 {
                     foreach (var s in servicesResult.Services)
                     {
-                        try { s.Dispose(); } catch { }
+                        try { s.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                     }
                     servicesResult = await AwaitWinRtOperationAsync(
                         () => device.GetGattServicesForUuidAsync(ATVVProtocol.ServiceUuid, BluetoothCacheMode.Uncached),
@@ -457,7 +457,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                 {
                     foreach (var s in servicesResult.Services)
                     {
-                        try { s.Dispose(); } catch { }
+                        try { s.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                     }
                     return false;
                 }
@@ -466,7 +466,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                 {
                     foreach (var s in servicesResult.Services)
                     {
-                        try { s.Dispose(); } catch { }
+                        try { s.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                     }
                     AppLogger.Error($"Failed to discover ATVV GATT service {ATVVProtocol.ServiceUuid}: Status={servicesResult.Status}, Count={servicesResult.Services.Count}", component: "BluetoothManager");
                     CleanupAttempt();
@@ -477,7 +477,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                 service = unownedAtvvService = servicesResult.Services[0];
                 for (int i = 1; i < servicesResult.Services.Count; i++)
                 {
-                    try { servicesResult.Services[i].Dispose(); } catch { }
+                    try { servicesResult.Services[i].Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                 }
             }
 
@@ -693,6 +693,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                     foundContainerId = guidVal;
                 }
             }
+            // 容器 ID 查不到就留给下面用 Raw Input 的解析兜底；这一步只是尝试，失败不影响按地址匹配。
             catch { }
 
             connToken.ThrowIfCancellationRequested();
@@ -762,7 +763,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         }
         finally
         {
-            try { unownedAtvvService?.Dispose(); } catch { }
+            try { unownedAtvvService?.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -791,7 +792,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                     if (!ReferenceEquals(service, activeAtvvService) && service.Uuid != ATVVProtocol.ServiceUuid)
                         service.Dispose();
                 }
-                catch { }
+                catch { /* 清理路径：失败可忽略 */ }
             }
         }
 
@@ -1009,7 +1010,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
             var service = unownedService = services.Services[0];
             for (int i = 1; i < services.Services.Count; i++)
             {
-                try { services.Services[i].Dispose(); } catch { }
+                try { services.Services[i].Dispose(); } catch { /* 清理路径：失败可忽略 */ }
             }
 
             var chars = await service.GetCharacteristicsForUuidAsync(BatteryLevelUuid).AsTask().ConfigureAwait(false);
@@ -1073,7 +1074,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         }
         finally
         {
-            try { unownedService?.Dispose(); } catch { }
+            try { unownedService?.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -1089,7 +1090,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
     {
         foreach (var service in result.Services)
         {
-            try { service.Dispose(); } catch { }
+            try { service.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -1245,7 +1246,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         }
         catch (OperationCanceledException)
         {
-            try { operation.Cancel(); } catch { }
+            try { operation.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             throw;
         }
     }
@@ -1265,6 +1266,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
             {
                 if (completed.IsCompletedSuccessfully)
                 {
+                    // 迟到的结果交给丢弃回调消化；回调失败不能反噬这里已取消的路径。
                     try { discardResult?.Invoke(completed.Result); } catch { }
                 }
                 else
@@ -1299,7 +1301,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         }
         catch (OperationCanceledException)
         {
-            try { writeOp.Cancel(); } catch { }
+            try { writeOp.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             string reason = cancellationToken.IsCancellationRequested ? "cancelled" : $"timed out after {timeout.TotalMilliseconds:0}ms";
             AppLogger.Warn($"GATT WriteValueAsync {reason} (Opcode=0x{(payload.Length > 0 ? payload[0] : 0):X2})", "BluetoothManager");
             return GattCommunicationStatus.Unreachable;
@@ -1337,6 +1339,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                 }
             }
         }
+        // 等不到空位就被取消：这单音频本来就是为了清队列，没入队也是正常收尾。
         catch (OperationCanceledException) { }
     }
 
@@ -1375,7 +1378,11 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
             await EnqueueWhenSpaceAvailableAsync(flushItem, cts.Token).ConfigureAwait(false);
             await Task.WhenAny(tcs.Task, Task.Delay(150, cts.Token)).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            // 150ms 内没排上队，刷新单放弃；后续音频包会带着新状态继续处理。
+            // 这里吞掉的是我们自己设的超时，不是外部错误。
+        }
     }
 
     public Task<bool> StartVoiceSessionAsync()
@@ -2785,26 +2792,26 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
 
             if (_audioCharacteristic != null)
             {
-                try { _audioCharacteristic.ValueChanged -= OnAudioValueChanged; } catch { }
+                try { _audioCharacteristic.ValueChanged -= OnAudioValueChanged; } catch { /* 清理路径：失败可忽略 */ }
                 _audioCharacteristic = null;
             }
 
             if (_controlCharacteristic != null)
             {
-                try { _controlCharacteristic.ValueChanged -= OnControlValueChanged; } catch { }
+                try { _controlCharacteristic.ValueChanged -= OnControlValueChanged; } catch { /* 清理路径：失败可忽略 */ }
                 _controlCharacteristic = null;
             }
 
             if (_batteryCharacteristic != null)
             {
-                try { _batteryCharacteristic.ValueChanged -= _batteryLevelChangedHandler!; } catch { }
+                try { _batteryCharacteristic.ValueChanged -= _batteryLevelChangedHandler!; } catch { /* 清理路径：失败可忽略 */ }
                 _batteryLevelChangedHandler = null;
                 _batteryCharacteristic = null;
             }
 
             if (_batteryService != null)
             {
-                try { _batteryService.Dispose(); } catch { }
+                try { _batteryService.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                 _batteryService = null;
             }
 
@@ -2812,7 +2819,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
 
             if (_gattService != null)
             {
-                try { _gattService.Dispose(); } catch { }
+                try { _gattService.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                 _gattService = null;
             }
 
@@ -2841,7 +2848,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
             AppLogger.Debug("Disconnect called with no active connection; nothing to tear down", "BluetoothManager");
         }
 
-        try { ctsToCancel?.Cancel(); } catch { }
+        try { ctsToCancel?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
         ctsToCancel?.Dispose();
         openTcsToCancel?.TrySetResult(false);
 
@@ -3087,7 +3094,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         _watcher.Received -= OnAdvertisementReceived;
         Disconnect();
         _audioChannel.Writer.TryComplete();
-        try { _audioWorkerTask.Wait(2000); } catch { }
+        try { _audioWorkerTask.Wait(2000); } catch { /* 清理路径：失败可忽略 */ }
         lock (_audioLock)
         {
             lock (_audioPlayerGate)

@@ -240,6 +240,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
         }
         catch
         {
+            // 上一次连接作废失败不影响本轮：这里只是等它收尾，本轮会按新版本号重新连。
         }
 
         Task<bool> nextConnect;
@@ -596,7 +597,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
                     state.RetryCts = null;
                 }
             }
-            try { cts.Dispose(); } catch { }
+            try { cts.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
 
         await ProbeAndConnectTargetAsync(address, reason: "retry", respectRetryBudget: false).ConfigureAwait(false);
@@ -623,7 +624,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
                     state.DisconnectProbeCts = null;
                 }
             }
-            try { cts.Dispose(); } catch { }
+            try { cts.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
 
         await ProbeAndConnectTargetAsync(address, reason: "disconnect_probe", respectRetryBudget: false).ConfigureAwait(false);
@@ -684,6 +685,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
         }
         catch (OperationCanceledException)
         {
+            // 扫描被停止（退出或用户断连）时正常取消，不需要上报。
         }
         finally
         {
@@ -694,7 +696,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
                     _startupSweepCts = null;
                 }
             }
-            try { cts.Dispose(); } catch { }
+            try { cts.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -750,6 +752,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
         }
         catch (OperationCanceledException)
         {
+            // 系统唤醒后的重连扫描被停止时正常取消。
         }
         finally
         {
@@ -760,7 +763,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
                     _resumeSweepCts = null;
                 }
             }
-            try { cts.Dispose(); } catch { }
+            try { cts.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -788,7 +791,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
                     _hidArrivalCts = null;
                 }
             }
-            try { cts.Dispose(); } catch { }
+            try { cts.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
 
         ulong[]? specificAddresses;
@@ -887,7 +890,7 @@ internal sealed class BluetoothAutoReconnectCoordinator : IDisposable
     private static void CancelAndDispose(CancellationTokenSource? cts)
     {
         if (cts == null) return;
-        try { cts.Cancel(); } catch { }
+        try { cts.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
         try { cts.Dispose(); } catch { }
     }
 

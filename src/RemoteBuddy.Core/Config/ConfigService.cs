@@ -545,7 +545,11 @@ public class ConfigService
                 {
                     File.Copy(_configFilePath, _backupFilePath, overwrite: true);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    // 主配置已经写入成功；备份没写进去只影响「配置恢复」这一个场景，必须留痕。
+                    AppLogger.Warn($"配置备份更新失败：{ex.Message}", "ConfigService");
+                }
             }
 
             AppLogger.Info($"Configuration safely saved to {_configFilePath}", "ConfigService");
@@ -560,7 +564,7 @@ public class ConfigService
         {
             if (cleanupNeeded && File.Exists(tempFile))
             {
-                try { File.Delete(tempFile); } catch { }
+                try { File.Delete(tempFile); } catch { /* 清理路径：失败可忽略 */ }
             }
         }
     }
@@ -582,7 +586,6 @@ public class ConfigService
             HasCompletedOnboarding = source.HasCompletedOnboarding,
             HasSkippedOnboarding = source.HasSkippedOnboarding,
             VoiceAutoStopMinutes = source.VoiceAutoStopMinutes,
-            ContinuousVoiceSegmentation = source.ContinuousVoiceSegmentation,
             VerboseProtocolLogging = source.VerboseProtocolLogging,
             SelectedDeviceId = source.SelectedDeviceId,
             VoiceInput = new VoiceInputConfig

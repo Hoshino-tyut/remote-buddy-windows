@@ -518,7 +518,7 @@ public sealed class CommonPhraseStore
         {
             if (File.Exists(temp))
             {
-                try { File.Delete(temp); } catch { }
+                try { File.Delete(temp); } catch { /* 清理路径：失败可忽略 */ }
             }
         }
 

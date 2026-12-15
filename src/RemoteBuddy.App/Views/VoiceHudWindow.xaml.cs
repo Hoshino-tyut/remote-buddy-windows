@@ -108,13 +108,6 @@ public partial class VoiceHudWindow : Window
     }
 
     /// <summary>开始一次语音会话：清空波形、复位计时并弹出浮层。</summary>
-    /// <summary>连续语音里刚上屏一段：秒数从 0 重新数。</summary>
-    public void RestartClock()
-    {
-        _clock.Restart();
-        DurationText.Text = "0.0 秒";
-    }
-
     public void BeginSession()
     {
         // 先推进代次：让上一轮遗留的延迟收起任务立刻失效。

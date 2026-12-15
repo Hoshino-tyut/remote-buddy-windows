@@ -513,7 +513,7 @@ public sealed class NewRemoteProbeEtwCapture : IDisposable
         lock (_lock)
         {
             _isRunning = false;
-            try { _flushCancellation?.Cancel(); } catch { }
+            try { _flushCancellation?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             _flushCancellation = null;
 
             if (_traceHandle != 0 && _traceHandle != 0xFFFFFFFFFFFFFFFF)
@@ -602,6 +602,7 @@ public sealed class NewRemoteProbeEtwCapture : IDisposable
                 }
             }
         }
+        // 读不到属性就返回 null，调用方按「这个字段没有」处理，不影响事件其它字段。
         catch { }
         finally
         {

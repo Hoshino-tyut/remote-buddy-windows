@@ -160,7 +160,7 @@ public static class BluetoothAdapterHelper
                     catch (OperationCanceledException)
                     {
                         AppLogger.Warn("Timed out querying Bluetooth adapters via PowerShell", "BluetoothAdapterHelper");
-                        try { proc.Kill(entireProcessTree: true); } catch { }
+                        try { proc.Kill(entireProcessTree: true); } catch { /* 清理路径：失败可忽略 */ }
                     }
                 }
             }
@@ -303,7 +303,7 @@ public static class BluetoothAdapterHelper
             catch (OperationCanceledException)
             {
                 AppLogger.Warn($"RunCommandAsync timed out for '{fileName} {args}'", "BluetoothAdapterHelper");
-                try { proc.Kill(entireProcessTree: true); } catch { }
+                try { proc.Kill(entireProcessTree: true); } catch { /* 清理路径：失败可忽略 */ }
                 return -1;
             }
         }

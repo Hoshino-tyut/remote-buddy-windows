@@ -255,11 +255,17 @@ public sealed class ChromecastButtonReceiver : IDisposable
         }
     }
 
+    /// <summary>
+    /// 就地让 BthPort 提供者重新登记一次。只有进程内会话能补登记；
+    /// 走提权工作进程时这里返回 false（信号由另一个进程持有，本进程补不了）。
+    /// </summary>
+    public bool ReenableProvider() => _etwReceiver.ReenableProvider();
+
     public void Stop()
     {
         lock (_lock)
         {
-            try { _startCts?.Cancel(); } catch { }
+            try { _startCts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             _sawPacketEvent = false;
             _etwReceiver.Stop();
             _workerClient.Stop();

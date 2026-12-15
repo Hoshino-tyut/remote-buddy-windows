@@ -204,7 +204,13 @@ public partial class MainWindow : Window
             SetTrayVoiceState();
             _trayIconCreated = Shell_NotifyIcon(NIM_ADD, ref _trayData);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            // 托盘图标没建起来：主窗口还能用，但最小化到托盘后用户会找不到入口。
+            // 至少要留一行，别让「托盘没了」变成无从排查的静默失败。
+            AppLogger.Warn($"托盘图标创建失败：{ex.Message}", nameof(MainWindow));
+            _trayIconCreated = false;
+        }
     }
 
     private void OnTrayStateChanged(object? sender, PropertyChangedEventArgs e)

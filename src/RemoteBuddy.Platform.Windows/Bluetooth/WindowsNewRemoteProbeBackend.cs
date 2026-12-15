@@ -118,6 +118,7 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
                                 isConnected = dev.ConnectionStatus == BluetoothConnectionStatus.Connected;
                         }
                     }
+                    // 读不到设备详情就留着地址 0：候选照样按名字列出来，不因一台读不到拖垮整张列表。
                     catch { }
                 }
 
@@ -133,7 +134,7 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
                     MatchedServiceUuids: []);
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { /* 取消属正常结束，不需要处理 */ }
         catch (Exception ex)
         {
             AppLogger.Warn($"BLE candidate discovery error: {ex.Message}", nameof(WindowsNewRemoteProbeBackend));
@@ -431,7 +432,12 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
                     await _atvvAudio.WriteClientCharacteristicConfigurationDescriptorAsync(
                         GattClientCharacteristicConfigurationDescriptorValue.Notify).AsTask(ct).ConfigureAwait(false);
                 }
-                catch { }
+                // 音频通知订阅不上：探测继续走，但语音测试会收不到音频包 —— 要留一行，
+                // 否则用户看到「没有声音」却不知道是订阅没开成。
+                catch (Exception ex)
+                {
+                    log($"ATVV audio notify subscribe failed: {ex.Message}");
+                }
             }
 
             byte[] req = ATVVProtocol.BuildGetCapabilities();
@@ -691,6 +697,8 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
                         : null);
                 _probeBleDevice = device;
             }
+            // 设备对象建不起来就让它保持 null：后面的语音测试会走「没有活动连接」那条分支并记一行，
+            // 不在这里中断整个探测。
             catch { }
         }
 
@@ -804,6 +812,7 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
                         }
                     }
                 }
+                // 单个服务读不出特征就跳过它，其余服务照常订阅 —— 探测不该因为其中一个服务失败而整个停摆。
                 catch { }
             }
         }
@@ -887,7 +896,7 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
         {
             foreach (var ch in _voiceSubscribedCharacteristics)
             {
-                try { ch.ValueChanged -= _voiceValueHandler; } catch { }
+                try { ch.ValueChanged -= _voiceValueHandler; } catch { /* 清理路径：失败可忽略 */ }
             }
         }
         _voiceSubscribedCharacteristics.Clear();
@@ -995,7 +1004,7 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
         {
             if (_voiceValueHandler != null)
             {
-                try { ch.ValueChanged -= _voiceValueHandler; } catch { }
+                try { ch.ValueChanged -= _voiceValueHandler; } catch { /* 清理路径：失败可忽略 */ }
             }
         }
         _voiceSubscribedCharacteristics.Clear();
@@ -1003,11 +1012,11 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
 
         foreach (var service in _retainedServices)
         {
-            try { service.Dispose(); } catch { }
+            try { service.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
         _retainedServices.Clear();
 
-        try { _probeGattSession?.Dispose(); } catch { }
+        try { _probeGattSession?.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         _probeGattSession = null;
 
         try { _probeBleDevice?.Dispose(); } catch { }
@@ -1087,7 +1096,7 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
     {
         foreach (var service in services)
         {
-            try { service.Dispose(); } catch { }
+            try { service.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
         }
     }
 
@@ -1305,12 +1314,14 @@ public sealed class WindowsNewRemoteProbeBackend : INewRemoteProbeBackend
                 }
             }
             catch (OperationCanceledException) when (_cts.IsCancellationRequested) { }
+            // 取消之外的中断（设备被拔掉、句柄失效等）就结束读循环，回收走 Dispose；
+            // 收到过多少条报告已经记在收集结果里，不在这里另报。
             catch { }
         }
 
         public void Dispose()
         {
-            try { _cts.Cancel(); } catch { }
+            try { _cts.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             try { _handle.Dispose(); } catch { }
             try { _cts.Dispose(); } catch { }
         }

@@ -3,6 +3,8 @@
 
 using System.IO;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using RemoteBuddy.Core.Diagnostics;
 
 namespace RemoteBuddy.App.Services;
@@ -31,14 +33,23 @@ public static class ModelProvisioner
     private const string RepositoryBase =
         "https://modelscope.cn/models/mogenle/" + ModelFolderName + "/resolve/master/";
 
-    /// <summary>必需文件与准确字节数。数字对不上就重下 —— 这是残包唯一可靠的判据。</summary>
-    private static readonly (string Name, long Bytes)[] Files =
+    /// <summary>
+    /// 必需文件、准确字节数与 SHA-256。
+    ///
+    /// 字节数只能防「下到一半断掉」，防不住「大小刚好、内容被换掉」——
+    /// 模型会被 sherpa-onnx 直接加载进一个以管理员权限运行的进程，
+    /// 所以下载完必须逐个核对哈希，不符就当没下过。
+    ///
+    /// 哈希的来历：本机已安装的模型与从魔搭重新下载的一份逐文件比对一致，
+    /// 两条独立路径互相印证后才写进这里。换模型版本时哈希要一起重算。
+    /// </summary>
+    private static readonly (string Name, long Bytes, string Sha256)[] Files =
     [
-        ("encoder-epoch-99-avg-1.int8.onnx", 161_015_713),
-        ("decoder-epoch-99-avg-1.onnx", 11_309_084),
-        ("joiner-epoch-99-avg-1.int8.onnx", 2_581_422),
-        ("bpe.model", 119_265),
-        ("tokens.txt", 58_806),
+        ("encoder-epoch-99-avg-1.int8.onnx", 161_015_713, "7f6aa62056efd8af9da13e0faa81cd3f284d2fb2e3b63de56fd2dfd3450910dc"),
+        ("decoder-epoch-99-avg-1.onnx", 11_309_084, "72f47405d3c1033bebccbef82f90071e7b4ba3e71b9c986f2b74244b25723aed"),
+        ("joiner-epoch-99-avg-1.int8.onnx", 2_581_422, "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"),
+        ("bpe.model", 119_265, "f87a38025a5fdd1e4e9591f6a44bb81295097ce0b80df6f4ab9f44e52c64ca5f"),
+        ("tokens.txt", 58_806, "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"),
     ];
 
     public static string ModelRoot => Path.Combine(AppContext.BaseDirectory, "models");
@@ -48,7 +59,33 @@ public static class ModelProvisioner
     public static long TotalBytes => Files.Sum(f => f.Bytes);
 
     /// <summary>测试用：核对用的文件清单。</summary>
-    internal static IReadOnlyList<(string Name, long Bytes)> RequiredFiles => Files;
+    internal static IReadOnlyList<(string Name, long Bytes)> RequiredFiles =>
+        Files.Select(f => (f.Name, f.Bytes)).ToArray();
+
+    /// <summary>测试用：文件名 → 期望 SHA-256。</summary>
+    internal static IReadOnlyDictionary<string, string> RequiredHashes =>
+        Files.ToDictionary(f => f.Name, f => f.Sha256);
+
+    /// <summary>
+    /// 逐文件核对 SHA-256，对不上返回一句中文原因，全对返回 null。
+    /// 供下载后的校验与「重新校验已装模型」共用。
+    /// </summary>
+    internal static string? IntegrityReason(string directory)
+    {
+        foreach ((string name, long bytes, string expected) in Files)
+        {
+            string path = Path.Combine(directory, name);
+            if (!File.Exists(path)) return $"缺少 {name}";
+            if (new FileInfo(path).Length != bytes) return $"{name} 不完整";
+
+            string? reason = VerifyFile(path, name, expected);
+            if (reason is not null) return reason;
+        }
+        return null;
+    }
+
+    /// <summary>核对已装好的模型。给界面「重新校验」和排查用，不在启动路径上跑。</summary>
+    public static string? VerifyInstalledIntegrity() => IntegrityReason(ModelDirectory);
 
     /// <summary>模型是否齐了。体积对不上也算缺失 —— 下到一半断掉会留下小一号的文件。</summary>
     public static bool IsReady() => MissingReason() is null;
@@ -56,9 +93,13 @@ public static class ModelProvisioner
     /// <summary>返回缺什么，齐了返回 null。给界面和日志用。</summary>
     public static string? MissingReason() => MissingReason(ModelDirectory);
 
+    /// <summary>
+    /// 只查大小，不算哈希 —— 启动路径上跑，不能为 161MB 付出一秒多的哈希时间。
+    /// 想要连内容一起核对，用 VerifyInstalledIntegrity()。
+    /// </summary>
     internal static string? MissingReason(string directory)
     {
-        foreach ((string name, long bytes) in Files)
+        foreach ((string name, long bytes, _) in Files)
         {
             string path = Path.Combine(directory, name);
             if (!File.Exists(path)) return $"缺少 {name}";
@@ -115,7 +156,7 @@ public static class ModelProvisioner
 
         using var http = CreateClient();
 
-        foreach ((string name, long bytes) in Files)
+        foreach ((string name, long bytes, string sha256) in Files)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -123,6 +164,8 @@ public static class ModelProvisioner
             if (File.Exists(target) && new FileInfo(target).Length == bytes)
             {
                 // 上一个文件已经有了，只补缺的。
+                // 这里不重算哈希：161MB 算一遍要一秒多，会把「补一个缺文件」拖成卡顿。
+                // 想要彻底核对，走 VerifyInstalledIntegrity()。
                 done += bytes;
                 progress?.Report(new ModelDownloadProgress(done, total, Speed(clock, done)));
                 continue;
@@ -165,6 +208,15 @@ public static class ModelProvisioner
                 // 尺寸不对的缓存没有价值，删掉免得下次继续在坏文件上续传。
                 TryDelete(cached);
                 return "下载到的文件不完整，重试一次。";
+            }
+
+            // 大小对了不等于内容对：换掉一个同尺寸的文件，字节数查不出来。
+            // 搬进程序目录之前核对哈希，不符就删掉重来 —— 绝不带着可疑文件往下走。
+            string? hashReason = VerifyFile(cached, name, sha256);
+            if (hashReason is not null)
+            {
+                TryDelete(cached);
+                return hashReason;
             }
 
             done = before + bytes;
@@ -248,6 +300,34 @@ public static class ModelProvisioner
     {
         double seconds = clock.Elapsed.TotalSeconds;
         return seconds <= 0.2 ? 0 : bytes / seconds;
+    }
+
+    /// <summary>
+    /// 核对单个文件的 SHA-256。对得上返回 null，对不上返回一句给用户看的话。
+    /// </summary>
+    private static string? VerifyFile(string path, string name, string expected)
+    {
+        string actual;
+        try
+        {
+            using var stream = File.OpenRead(path);
+            actual = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"读取刚下好的模型文件 {name} 失败，无法核对完整性", ex, "Model");
+            return $"{name} 读不出来，重试一次。";
+        }
+
+        if (CryptographicOperations.FixedTimeEquals(
+                Encoding.ASCII.GetBytes(actual),
+                Encoding.ASCII.GetBytes(expected)))
+        {
+            return null;
+        }
+
+        AppLogger.Error($"模型文件 {name} 哈希不符：期望 {expected}，实际 {actual}", null, "Model");
+        return $"{name} 校验不通过，已丢弃。可能是下载源被改动过，换个网络再试。";
     }
 
     private static void TryDelete(string path)

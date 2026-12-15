@@ -984,7 +984,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     {
         var startCts = _etwStartCts;
         _etwStartCts = null;
-        try { startCts?.Cancel(); } catch { }
+        try { startCts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
 
         CancellationTokenSource? retryCts;
         lock (_etwProbeLock)
@@ -992,7 +992,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             retryCts = _probeRetryCts;
             _probeRetryCts = null;
         }
-        try { retryCts?.Cancel(); } catch { }
+        try { retryCts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
     }
 
     internal EtwButtonSource[] EtwSourcesForTest => Volatile.Read(ref _etwSources);
@@ -1126,7 +1126,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { /* 取消属正常结束，不需要处理 */ }
         finally
         {
             _etwProbeSerializeLock.Release();
@@ -1143,7 +1143,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             _probeRetryCts = new CancellationTokenSource();
             token = _probeRetryCts.Token;
         }
-        try { oldCts?.Cancel(); } catch { }
+        try { oldCts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
 
         _ = Task.Run(async () =>
         {
@@ -2465,6 +2465,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
         long? logSize = null;
         if (logExists)
         {
+            // 读不到日志体积就留空：诊断摘要按「未知」展示，不因这一项影响其余字段。
             try { logSize = new System.IO.FileInfo(logPath).Length; } catch { }
         }
 
@@ -2867,7 +2868,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
     internal void ReleaseVoiceKeysOnCrash()
     {
-        try { ReleaseHeldDirectPassthrough(null); } catch { }
+        try { ReleaseHeldDirectPassthrough(null); } catch { /* 清理路径：失败可忽略 */ }
         try { ReleaseHeldVoiceShortcut(); } catch { }
         try { _voiceKeyGuard.Clear(); } catch { }
     }

@@ -431,6 +431,7 @@ internal static class WindowsApplicationLauncher
                     }
                 }
             }
+            // 注册表读不到就换下一个配置单元；两处都没有还有开始菜单快捷方式兜底。
             catch { }
         }
 
@@ -475,6 +476,7 @@ internal static class WindowsApplicationLauncher
                     }
                 }
             }
+            // 某个目录枚举失败就跳过它继续下一个根目录；找不到快捷方式最终会返回「没找到」。
             catch { }
         }
 
@@ -489,6 +491,7 @@ internal static class WindowsApplicationLauncher
             {
                 if (Process.GetProcessesByName(name).Length > 0) return true;
             }
+            // 进程枚举偶尔会被系统拒（权限/竞态），按「没找到」处理；后面还有按窗口找和直接启动两条路。
             catch { }
         }
         return false;
@@ -520,6 +523,7 @@ internal static class WindowsApplicationLauncher
                         return window;
                 }
             }
+            // 某个进程取窗口句柄或读路径失败就跳过它，剩下的进程继续找；找不到返回 0 交给上层。
             catch { }
             finally
             {

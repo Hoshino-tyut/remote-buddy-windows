@@ -161,7 +161,6 @@
                                     <RadioButton Content="按一下开始，再按一下结束" IsChecked="{Binding IsSmartToggleMode}" GroupName="{Binding Id}"
                                                  Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" Margin="0,0,18,0"/>
                                     <RadioButton Content="按住说话，松开结束" IsChecked="{Binding IsHoldToTalkMode}" GroupName="{Binding Id}"
-                                                 IsEnabled="{Binding IsHoldToTalkSelectable}"
                                                  Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
                                 </WrapPanel>
                                 <TextBlock Text="{Binding VoiceModeHelp}" FontSize="12" Margin="0,5,0,0"

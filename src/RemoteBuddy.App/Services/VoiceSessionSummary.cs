@@ -27,16 +27,13 @@ public static class VoiceSessionSummary
     public static string Format(
         int sessionId,
         VoiceTriggerMode triggerMode,
-        bool continuousSegment,
         VoiceSessionTiming timing,
         bool targetLockedAtStart,
         VoiceInputOutcome outcome,
         int charCount,
         SpeechEmptyReason emptyReason)
     {
-        string modeText = continuousSegment
-            ? "连续"
-            : triggerMode == VoiceTriggerMode.HoldToTalk ? "按住" : "点按";
+        string modeText = triggerMode == VoiceTriggerMode.HoldToTalk ? "按住" : "点按";
 
         string targetText = targetLockedAtStart ? "起点已锁" : "起点未锁";
 

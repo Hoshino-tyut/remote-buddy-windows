@@ -431,7 +431,7 @@ public sealed class HidDeviceReader : IDisposable
                         continue;
                     }
 
-                    try { current.Dispose(); } catch { }
+                    try { current.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                     lock (_lock)
                     {
                         // Stop() 可能在这期间把读取器关掉了 —— 那就别再把句柄挂回去。
@@ -586,7 +586,7 @@ public sealed class HidDeviceReader : IDisposable
             }
         }
 
-        try { cts?.Cancel(); } catch { }
+        try { cts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
         try { handle?.Dispose(); } catch { }
         try { cts?.Dispose(); } catch { }
 

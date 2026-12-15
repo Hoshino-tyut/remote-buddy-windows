@@ -182,6 +182,8 @@ public sealed class RemoteVoiceKeyGuard(Func<bool> voiceSessionActive) : IDispos
                 }
             }
         }
+        // 钩子回调不能把异常抛回系统，抛出去会打断整条键盘钩子链；
+        // 异常时按放行处理（落到下面的 CallNextHookEx），也就是这个键不拦。
         catch { }
 
         return CallNextHookEx(_hook, code, message, data);

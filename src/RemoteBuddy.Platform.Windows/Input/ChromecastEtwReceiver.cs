@@ -461,6 +461,7 @@ public sealed class ChromecastEtwReceiver : IDisposable
             Marshal.StructureToPtr(properties, buffer, false);
             ControlTraceW(sessionHandle, null, buffer, 3 /* EVENT_TRACE_CONTROL_FLUSH */);
         }
+        // 刷新失败不报：这是收尾路径，ETW 控制调用出错不影响会话照原计划停。
         catch { }
         finally
         {
@@ -1462,8 +1463,45 @@ public sealed class ChromecastEtwReceiver : IDisposable
                 }
             }
         }
+        // 读不到属性就返回 null，调用方按「这个字段没有」处理，不影响事件其它字段。
         catch { }
         return null;
+    }
+
+    /// <summary>
+    /// 让 BthPort 提供者在本会话里重新登记一次。
+    ///
+    /// 重启蓝牙适配器会让驱动重载，提供者在会话里「已启用」的状态可能跟着丢掉，
+    /// 此后一条 402 都不来 —— 现象是普通按键全废，而日志会话看着还活着。
+    /// 重登记比让用户重启整台电脑便宜得多，失败也只是维持原状。
+    /// </summary>
+    public bool ReenableProvider()
+    {
+        ulong sessionHandle;
+        lock (_lock)
+        {
+            if (!_isRunning || _sessionHandle == 0) return false;
+            sessionHandle = _sessionHandle;
+        }
+
+        Guid providerGuid = BthPortProviderGuid;
+
+        // 先关再开。只发一次 ENABLE 的话，提供者若仍记着「已启用」，
+        // Windows 会直接返回成功却什么都不重做，等于没登记。
+        EnableTraceEx2(sessionHandle, ref providerGuid, 0 /* DISABLE_PROVIDER */, 0, 0, 0, 0, IntPtr.Zero);
+
+        uint result = EnableTraceEx2(
+            sessionHandle,
+            ref providerGuid,
+            1,                      // EVENT_CONTROL_CODE_ENABLE_PROVIDER
+            4,                      // TRACE_LEVEL_INFORMATION
+            0x8000000000000000UL,   // HCIRAW, the keyword declared for Event 402
+            0, 0, IntPtr.Zero);
+
+        if (result == 0) return true;
+
+        AppLogger.Warn($"Re-enabling the BthPort provider failed. Win32Error={result}", "ChromecastEtwReceiver");
+        return false;
     }
 
     public void Stop()
@@ -1476,7 +1514,7 @@ public sealed class ChromecastEtwReceiver : IDisposable
         lock (_lock)
         {
             _isRunning = false;
-            try { _flushCancellation?.Cancel(); } catch { }
+            try { _flushCancellation?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             _flushCancellation = null;
 
             if (_traceHandle != 0 && _traceHandle != 0xFFFFFFFFFFFFFFFF)

@@ -164,17 +164,6 @@
                     </DockPanel>
 
                     <DockPanel Margin="0,11,0,0">
-                        <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBoxStyle}"
-                                  IsChecked="{Binding ContinuousVoiceSegmentation, Mode=TwoWay}"
-                                  AutomationProperties.Name="停顿就自动上屏"
-                                  AutomationProperties.LabeledBy="{Binding ElementName=VoiceSegmentLabel}"/>
-                        <TextBlock x:Name="VoiceSegmentLabel" Text="停顿就自动上屏" Style="{StaticResource SettingLabelStyle}"/>
-                    </DockPanel>
-                    <TextBlock Text="只用按一下开始、再按一下停，按住说话暂时不能选。"
-                               Style="{StaticResource HintTextStyle}" Margin="0,5,0,0"
-                               Visibility="{Binding ContinuousVoiceSegmentation, Converter={StaticResource BoolToVisibilityConverter}}"/>
-
-                    <DockPanel Margin="0,11,0,0">
                         <ListBox DockPanel.Dock="Right" Style="{StaticResource SegmentedListBoxStyle}"
                                  VerticalAlignment="Center"
                                  AutomationProperties.Name="语音自动停止时长"

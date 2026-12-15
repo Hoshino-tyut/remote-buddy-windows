@@ -106,7 +106,7 @@ public static class ChromecastWorkerHost
                     await pipe.FlushAsync(shutdownCts.Token).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { /* 取消属正常结束，不需要处理 */ }
             catch (IOException ex)
             {
                 AppLogger.Debug($"Button worker pipe closed while writing: {ex.Message}", "ChromecastWorkerHost");
@@ -120,7 +120,7 @@ public static class ChromecastWorkerHost
             {
                 await ReadControlMessagesAsync(pipe, receiver, shutdownCts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException) { /* 取消属正常结束，不需要处理 */ }
             catch (EndOfStreamException) { }
             catch (IOException) { }
             catch (Exception ex)
@@ -148,7 +148,7 @@ public static class ChromecastWorkerHost
                 {
                     AppLogger.Warn($"ChromecastWorkerHost parent PID {parentPid} no longer exists; terminating worker", "ChromecastWorkerHost");
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException) { /* 取消属正常结束，不需要处理 */ }
                 catch (Exception ex)
                 {
                     AppLogger.Debug($"Parent process monitor exited: {ex.Message}", "ChromecastWorkerHost");
@@ -167,7 +167,7 @@ public static class ChromecastWorkerHost
         shutdownCts.Cancel();
         outbound.Writer.TryComplete();
         receiver.Stop();
-        try { await Task.WhenAny(writerTask, Task.Delay(500)).ConfigureAwait(false); } catch { }
+        try { await Task.WhenAny(writerTask, Task.Delay(500)).ConfigureAwait(false); } catch { /* 清理路径：失败可忽略 */ }
         AppLogger.Info("ChromecastWorkerHost parent terminated or pipe closed, exiting cleanly", "ChromecastWorkerHost");
     }
 

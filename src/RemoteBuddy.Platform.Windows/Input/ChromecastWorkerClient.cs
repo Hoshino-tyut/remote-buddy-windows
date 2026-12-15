@@ -268,7 +268,7 @@ public sealed class ChromecastWorkerClient : IDisposable
                 }
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { /* 取消属正常结束，不需要处理 */ }
         catch (Exception ex)
         {
             if (!ct.IsCancellationRequested)
@@ -415,7 +415,7 @@ public sealed class ChromecastWorkerClient : IDisposable
         lock (_lock)
         {
             _intentionalStop = true;
-            try { _startCts?.Cancel(); } catch { }
+            try { _startCts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
             wasRunning = _isRunning;
             if (!_isRunning) return;
             _isRunning = false;
@@ -444,7 +444,7 @@ public sealed class ChromecastWorkerClient : IDisposable
 
     private static void DisposeResources(NamedPipeServerStream? pipe, Process? proc, CancellationTokenSource? cts)
     {
-        try { cts?.Cancel(); } catch { }
+        try { cts?.Cancel(); } catch { /* 清理：取消失败不影响收尾 */ }
         try { pipe?.Dispose(); } catch { }
         cts?.Dispose();
 
@@ -463,7 +463,7 @@ public sealed class ChromecastWorkerClient : IDisposable
                 catch { }
                 finally
                 {
-                    try { proc.Dispose(); } catch { }
+                    try { proc.Dispose(); } catch { /* 清理路径：失败可忽略 */ }
                 }
             });
         }

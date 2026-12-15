@@ -1714,6 +1714,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
     }
 
     internal Func<byte, Task>? SendClosePacketHandlerForTest { get; set; }
+    internal Func<byte[], GattCommunicationStatus>? SendMicOpenHandlerForTest { get; set; }
 
     /// <summary>
     /// 为遥控器主动发起的会话发送 MIC_OPEN。
@@ -1938,24 +1939,29 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
     private async Task ReopenMicrophoneAsync(int connection, int session, ulong generation)
     {
         GattCharacteristic? tx;
-        ushort version;
-        byte codec;
+        int reopenSessionId;
+        byte[] micOpen;
         CancellationToken connToken;
         lock (_stateLock)
         {
             if (!IsCurrentReopen(connection, session, generation)) return;
             tx = _txCharacteristic;
-            version = _capabilities?.Version ?? 0x0100;
-            codec = _capabilities?.SelectedCodec ?? 0x02;
+            ushort version = _capabilities?.Version ?? 0x0100;
+            byte codec = _capabilities?.SelectedCodec ?? 0x02;
+            reopenSessionId = _currentSessionId ?? 0;
+            micOpen = ATVVProtocol.BuildMicrophoneOpen(version, codec);
             connToken = _connectionCts?.Token ?? CancellationToken.None;
         }
-        if (tx == null) return;
+        var handler = SendMicOpenHandlerForTest;
+        if (tx == null && handler == null) return;
 
         try
         {
-            byte[] micOpen = ATVVProtocol.BuildMicrophoneOpen(version, codec);
-            var status = await WriteCharacteristicWithTimeoutAsync(tx, micOpen, MicOpenWriteTimeout, connToken)
-                .ConfigureAwait(false);
+            AppLogger.Info($"ATVV control out: MIC_OPEN (0x{ATVVProtocol.OpcodeMicrophoneOpen:X2}), bytes={Convert.ToHexString(micOpen)}, sessionId={reopenSessionId}, stage=mic-stop-reopen", "BluetoothManager");
+            GattCommunicationStatus status = handler != null
+                ? handler(micOpen)
+                : await WriteCharacteristicWithTimeoutAsync(tx!, micOpen, MicOpenWriteTimeout, connToken)
+                    .ConfigureAwait(false);
             if (status != GattCommunicationStatus.Success)
                 AbortSmartToggleReopen(connection, session, generation, $"G9N9N reopen write failed: {status}");
         }
@@ -1963,6 +1969,55 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         {
             AbortSmartToggleReopen(connection, session, generation, $"G9N9N reopen write failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 遥控器进入免提后主动发 AudioStart(Interaction=0x00) 时补发一次 MIC_OPEN。
+    ///
+    /// 只靠 AudioStop 时刻抢先发出的那一次 MIC_OPEN 属于逆序握手：遥控器正在收尾，
+    /// 常常把提前到达的 MIC_OPEN 丢掉，随后发出的 AudioStart(0x00) 就等不到开麦确认，
+    /// 整个免提会话一帧音频都传不过来。按正常握手顺序（先 AudioStart 再 MIC_OPEN）
+    /// 在收到 AudioStart(0x00) 后再确认一次，即可稳定进入推流。
+    /// </summary>
+    private async Task SendHandsFreeReopenAckAsync(
+        GattCharacteristic? tx,
+        byte[] micOpen,
+        CancellationToken connToken,
+        int connection,
+        int session,
+        ulong toggleGeneration,
+        int sessionId)
+    {
+        var handler = SendMicOpenHandlerForTest;
+        if (tx == null && handler == null) return;
+
+        try
+        {
+            AppLogger.Info($"ATVV control out: MIC_OPEN (0x{ATVVProtocol.OpcodeMicrophoneOpen:X2}), bytes={Convert.ToHexString(micOpen)}, sessionId={sessionId}, stage=hands-free-ack", "BluetoothManager");
+            GattCommunicationStatus status = handler != null
+                ? handler(micOpen)
+                : await WriteCharacteristicWithTimeoutAsync(tx!, micOpen, MicOpenWriteTimeout, connToken)
+                    .ConfigureAwait(false);
+            if (status != GattCommunicationStatus.Success)
+                FailHandsFreeReopen(connection, session, toggleGeneration, $"G9N9N hands-free MIC_OPEN write failed: {status}");
+        }
+        catch (Exception ex)
+        {
+            FailHandsFreeReopen(connection, session, toggleGeneration, $"G9N9N hands-free MIC_OPEN write failed: {ex.Message}");
+        }
+    }
+
+    private void FailHandsFreeReopen(int connection, int session, ulong toggleGeneration, string reason)
+    {
+        lock (_stateLock)
+        {
+            if (connection != _connectionGeneration || session != _sessionGeneration) return;
+            if (!_smartToggle.IsHandsFreeActive || _smartToggle.Generation != toggleGeneration) return;
+            AppLogger.Warn(reason, "BluetoothManager");
+            _smartToggle.Reset();
+            CancelSmartToggleReopenTimer();
+        }
+        _ = StopVoiceSessionAsync(connection, session);
     }
 
     private void OnAudioValueChanged(GattCharacteristic sender, GattValueChangedEventArgs args)
@@ -2398,6 +2453,11 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                     }
 
                     int observedSessionGeneration;
+                    GattCharacteristic? handsFreeTx = null;
+                    byte[]? handsFreeMicOpen = null;
+                    CancellationToken handsFreeToken = CancellationToken.None;
+                    ulong handsFreeToggleGeneration = 0;
+                    bool handsFreeReturn = false;
                     lock (_stateLock)
                     {
                         if (capturedConnGen != _connectionGeneration) return;
@@ -2420,7 +2480,7 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                                 _voiceNotifications.Enqueue(() => _ = StopVoiceSessionAsync(capturedConnGen, observedSessionGeneration));
                                 return;
                             }
-                            if (_smartToggle.EnterHandsFreeActive().HasValue)
+                            if (_smartToggle.EnterHandsFreeActive() is { } handsFreeGeneration)
                             {
                                 CancelSmartToggleReopenTimer();
                                 Volatile.Write(ref _lastAudioPacketTimeMs, Environment.TickCount64);
@@ -2428,9 +2488,21 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
                                 _audioStopReceived = false;
                                 Interlocked.Increment(ref _audioGeneration);
                                 AppLogger.Info($"G9N9N smart-toggle reopened (SessionId={sessionId}); hands-free speech active", "BluetoothManager");
-                                if (_sessionState == BluetoothSessionState.Streaming) return;
+                                handsFreeToggleGeneration = handsFreeGeneration;
+                                handsFreeTx = _txCharacteristic;
+                                ushort handsFreeVersion = _capabilities?.Version ?? 0x0100;
+                                byte handsFreeCodec = _capabilities?.SelectedCodec ?? 0x02;
+                                handsFreeMicOpen = ATVVProtocol.BuildMicrophoneOpen(handsFreeVersion, handsFreeCodec);
+                                handsFreeToken = _connectionCts?.Token ?? CancellationToken.None;
+                                handsFreeReturn = _sessionState == BluetoothSessionState.Streaming;
                             }
                         }
+                    }
+                    if (handsFreeMicOpen is not null)
+                    {
+                        _ = SendHandsFreeReopenAckAsync(handsFreeTx, handsFreeMicOpen, handsFreeToken,
+                            capturedConnGen, observedSessionGeneration, handsFreeToggleGeneration, sessionId);
+                        if (handsFreeReturn) return;
                     }
 
                     // Xiaomi remotes can send AudioStart directly, without a HID

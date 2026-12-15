@@ -52,8 +52,8 @@
 
 | 版本 | 大小 | 说明 |
 | :--- | :--- | :--- |
-| [安装版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.72/RemoteBuddy-v26.12.15.72-win-x64-setup.exe) | 73 MB | 装到 `Program Files\RemoteBuddy`，带开始菜单与卸载项 |
-| [绿色版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.72/RemoteBuddy-v26.12.15.72-win-x64-portable.zip) | 72 MB | 解压即用，不写注册表 |
+| [安装版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.73/RemoteBuddy-v26.12.15.73-win-x64-setup.exe) | 73 MB | 装到 `Program Files\RemoteBuddy`，带开始菜单与卸载项 |
+| [绿色版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.73/RemoteBuddy-v26.12.15.73-win-x64-portable.zip) | 72 MB | 解压即用，不写注册表 |
 
 上面是文件本身的直链，点开就下，不用进发行版页面翻附件，也没有分卷。历史版本在[发行版页面](https://gitee.com/dimonwei/remote-buddy-windows/releases)。
 
@@ -61,8 +61,8 @@
 
 | 文件 | SHA-256 |
 | :--- | :--- |
-| `RemoteBuddy-v26.12.15.72-win-x64-setup.exe` | `BCCF0AF3834CFA925846AD9A30D140A70BE5F9BC76C2D010FC70A9116A95DCBF` |
-| `RemoteBuddy-v26.12.15.72-win-x64-portable.zip` | `09681C283171620452279D24273CC1E869B11431CFD9F07497ACCA93AD5FEDF2` |
+| `RemoteBuddy-v26.12.15.73-win-x64-setup.exe` | `E45D4B830B8DF7DAC38D8EB0152CEB135AD364753A12DABFBD18C17F81431809` |
+| `RemoteBuddy-v26.12.15.73-win-x64-portable.zip` | `A5848CD8BDC51E0DBDAB189CD8C805B8F7CA2E1BF7B17496170B9FF21D969B2A` |
 
 同一份代码在 [GitHub](https://github.com/dimonwei/remote-buddy-windows) 与 [GitCode](https://gitcode.com/DIMONVIC/remote-buddy-windows) 也有镜像，那边同样能拿到安装包。
 

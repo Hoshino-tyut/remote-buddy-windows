@@ -42,7 +42,6 @@
 ## 能干什么
 
 - **说完就上屏**：松手即出字，任何能打字的地方都能用。
-- **停顿自动上屏**：一次会话里可以分句停顿，不用每句话重按语音键。
 - **热词增强**：`hotwords.txt` 一行一个词，人名、产品名、专业术语准确率明显更高，界面里可直接改并重载。
 - **按键映射**：单击、双击、长按三种手势，可发快捷键、媒体键或一段常用文本，支持按前台应用单独覆盖。
 - **按键直通**：方向键、OK 键可配成按住连发，适合快进和调音量。
@@ -53,8 +52,8 @@
 
 | 版本 | 大小 | 说明 |
 | :--- | :--- | :--- |
-| [安装版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.64/RemoteBuddy-v26.12.15.64-win-x64-setup.exe) | 73 MB | 装到 `Program Files\RemoteBuddy`，带开始菜单与卸载项 |
-| [绿色版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.64/RemoteBuddy-v26.12.15.64-win-x64-portable.zip) | 72 MB | 解压即用，不写注册表 |
+| [安装版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.65/RemoteBuddy-v26.12.15.65-win-x64-setup.exe) | 73 MB | 装到 `Program Files\RemoteBuddy`，带开始菜单与卸载项 |
+| [绿色版](https://gitee.com/dimonwei/remote-buddy-windows/releases/download/v26.12.15.65/RemoteBuddy-v26.12.15.65-win-x64-portable.zip) | 72 MB | 解压即用，不写注册表 |
 
 上面是文件本身的直链，点开就下，不用进发行版页面翻附件，也没有分卷。历史版本在[发行版页面](https://gitee.com/dimonwei/remote-buddy-windows/releases)。
 
@@ -62,8 +61,8 @@
 
 | 文件 | SHA-256 |
 | :--- | :--- |
-| `RemoteBuddy-v26.12.15.64-win-x64-setup.exe` | `01C4CC40C7C32E956E76A0665B87330085265858195D6AEB8DF721E754F6D5C4` |
-| `RemoteBuddy-v26.12.15.64-win-x64-portable.zip` | `D81A240248C97CDE1A8DF7125AD78420CEE3AC4C0670D1805B6DFE22E2F9DDD6` |
+| `RemoteBuddy-v26.12.15.65-win-x64-setup.exe` | `2D15A15D8C03346E78ABA56610E4B16084F6E645B26EA1674F3E42144BE30921` |
+| `RemoteBuddy-v26.12.15.65-win-x64-portable.zip` | `2372E04DE6368861569CD21F2904A22BE0F73B856201F250EC9D414212940B30` |
 
 同一份代码在 [GitHub](https://github.com/dimonwei/remote-buddy-windows) 与 [GitCode](https://gitcode.com/DIMONVIC/remote-buddy-windows) 也有镜像，那边同样能拿到安装包。
 

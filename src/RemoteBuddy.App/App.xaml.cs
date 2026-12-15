@@ -243,7 +243,8 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         _configService = new ConfigService();
-        RefreshColorMode();
+        // 界面固定浅色外观：不再读颜色模式配置，也不随系统切换。
+        RemoteBuddy.App.Resources.UiTheme.Apply(this);
 
         // 协议级明细（蓝牙 + ETW）默认不写盘，一天能刷上万行。排障时在通用页打开。
         AppLogger.QuietProtocolLogs = !_configService.Current.VerboseProtocolLogging;
@@ -255,7 +256,6 @@ public partial class App : Application
         _bluetoothManager = new MultiRemoteBluetoothManager(
             () => _configService.Current.VoiceAutoStopMinutes);
         _mainViewModel = new MainViewModel(_configService, _bluetoothManager);
-        _mainViewModel.GeneralVm.ColorModeChanged += RefreshColorMode;
 
         // 热词：界面上的「编辑」和「重新加载」都走这两个钩子。
         // 编辑用系统默认程序打开用户目录那份清单；重新加载要重建引擎，所以是异步的。
@@ -732,18 +732,10 @@ public partial class App : Application
         try { releaseVoiceKeys?.Invoke(); } catch { /* 清理路径：失败可忽略 */ }
     }
 
-    internal void OnSystemColorModeChanged()
-    {
-        if (_configService?.Current.ColorMode == RemoteBuddy.Core.Models.ColorMode.System)
-            RefreshColorMode();
-    }
-
-    private void RefreshColorMode() => RemoteBuddy.App.Resources.UiTheme.Apply(this, _configService!.Current.ColorMode);
-
     private void RunReleaseSmokeTest()
     {
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        RemoteBuddy.App.Resources.UiTheme.Apply(this, RemoteBuddy.Core.Models.ColorMode.System);
+        RemoteBuddy.App.Resources.UiTheme.Apply(this);
 
         var failures = new List<string>();
         var size = new Size(1200, 800);
@@ -891,7 +883,6 @@ public partial class App : Application
         _showWindowWait = null;
         _showWindowEvent?.Dispose();
         _showWindowEvent = null;
-        if (_mainViewModel != null) _mainViewModel.GeneralVm.ColorModeChanged -= RefreshColorMode;
         _mainViewModel?.Dispose();
         _bluetoothManager?.Dispose();
         AppLogger.Flush();

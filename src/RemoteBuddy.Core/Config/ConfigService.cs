@@ -177,7 +177,6 @@ public class ConfigService
             var parsed = JsonSerializer.Deserialize<AppConfig>(json, JsonOptions);
             if (parsed != null)
             {
-                if (!Enum.IsDefined(parsed.ColorMode)) parsed.ColorMode = ColorMode.System;
                 parsed.VoiceInput ??= new();
                 parsed.CustomApplications ??= new();
 
@@ -576,7 +575,6 @@ public class ConfigService
         {
             Version = source.Version,
             Language = source.Language,
-            ColorMode = source.ColorMode,
             LaunchAtStartup = source.LaunchAtStartup,
             StartupEntryCleanupDone = source.StartupEntryCleanupDone,
             MinimizeToTrayOnClose = source.MinimizeToTrayOnClose,

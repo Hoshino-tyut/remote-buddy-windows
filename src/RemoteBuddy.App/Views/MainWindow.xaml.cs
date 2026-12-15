@@ -97,7 +97,6 @@ public partial class MainWindow : Window
     private const int WM_INPUT = 0x00FF;
     private const int WM_INPUT_DEVICE_CHANGE = 0x00FE;
     private const int WM_POWERBROADCAST = 0x0218;
-    private const int WM_SETTINGCHANGE = 0x001A;
     private const int PBT_APMSUSPEND = 0x0004;
     private const int PBT_APMRESUMESUSPEND = 0x0007;
     private const int PBT_APMRESUMEAUTOMATIC = 0x0012;
@@ -299,9 +298,6 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == WM_SETTINGCHANGE && Application.Current is App app)
-            app.OnSystemColorModeChanged();
-
         if (msg == 0x0011 /* WM_QUERYENDSESSION */)
         {
             _isSystemShutdown = true;

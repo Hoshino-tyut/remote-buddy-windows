@@ -28,7 +28,6 @@ public sealed record WindowsDiagnosticSnapshot(
     DateTimeOffset? GeneratedAt = null,
     long? SystemUptimeSeconds = null,
     string AppLanguage = "system",
-    string ColorMode = "System",
     bool OnboardingCompleted = true,
     bool OnboardingSkipped = false,
     int SavedRemoteCount = 0,
@@ -67,7 +66,7 @@ public sealed record WindowsDiagnosticSnapshot(
         lines.AddRange(
         [
             $"- **管理员权限 / Administrator:** {(IsAdministrator ? "是 (Yes)" : "否 (No)")}",
-            $"- **界面语言与外观 / Language & Theme:** {AppLanguage} / {ColorMode}",
+            $"- **界面语言 / Language:** {AppLanguage}",
             $"- **引导向导 / Onboarding:** {onboardingStatus}",
             $"- **生成时间 / Generated At:** {EffectiveGeneratedAt.ToUniversalTime():yyyy-MM-ddTHH:mm:ss.fffZ}",
             string.Empty,

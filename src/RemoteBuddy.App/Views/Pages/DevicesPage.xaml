@@ -140,32 +140,38 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="56"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Grid.Column="0" Text="录音增益" FontSize="13" VerticalAlignment="Center"
-                                               Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                    <Border Grid.Column="0" Style="{StaticResource HintHeaderStyle}" VerticalAlignment="Center"
+                                            ToolTip="听不清就往右拉。">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="录音增益" FontSize="13" VerticalAlignment="Center"
+                                                       Foreground="{DynamicResource PrimaryTextBrush}"/>
+                                            <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                                        </StackPanel>
+                                    </Border>
                                     <Slider Grid.Column="1" Minimum="1.0" Maximum="15.8" Value="{Binding Gain, Mode=TwoWay}"
                                             TickFrequency="1.0" IsSnapToTickEnabled="False" VerticalAlignment="Center" Margin="14,0,14,0"/>
                                     <TextBlock Grid.Column="2" Text="{Binding Gain, Converter={StaticResource GainToDbTextConverter}}"
                                                FontFamily="Consolas" FontSize="13" Foreground="{DynamicResource Palette_00CC66}"
                                                HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </Grid>
-                                <TextBlock Text="听不清就往右拉。" FontSize="12" Margin="0,4,0,0"
-                                           Foreground="{DynamicResource SecondaryTextBrush}"/>
 
                                 <Border Height="1" Background="{DynamicResource BorderColorBrush}" Margin="0,12,0,12"/>
 
                                 <!-- 语音键 -->
-                                <TextBlock Text="语音键触发方式" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,7"
-                                           Foreground="{DynamicResource PrimaryTextBrush}"
-                                           Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                <WrapPanel Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}">
+                                <Border Style="{StaticResource HintHeaderStyle}" ToolTip="{Binding VoiceModeHelp}"
+                                        Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="语音键触发方式" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                                        <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                                    </StackPanel>
+                                </Border>
+                                <WrapPanel Margin="0,7,0,0" Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <RadioButton Content="按一下开始，再按一下结束" IsChecked="{Binding IsSmartToggleMode}" GroupName="{Binding Id}"
                                                  Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center" Margin="0,0,18,0"/>
                                     <RadioButton Content="按住说话，松开结束" IsChecked="{Binding IsHoldToTalkMode}" GroupName="{Binding Id}"
                                                  Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
                                 </WrapPanel>
-                                <TextBlock Text="{Binding VoiceModeHelp}" FontSize="12" Margin="0,5,0,0"
-                                           Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"
-                                           Visibility="{Binding IsG9N9N, Converter={StaticResource BoolToVisibilityConverter}}"/>
 
                                 <!-- 设备信息：只留四条常用参数 -->
                                 <Border Background="{DynamicResource Palette_1F2328}" BorderBrush="{DynamicResource Palette_333740}" BorderThickness="1"

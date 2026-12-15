@@ -846,20 +846,6 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     private readonly Action<string> _navigate;
     private readonly Action<ulong, bool, string> _connectionChangedHandler;
 
-    public ColorMode ColorMode
-    {
-        get => _config.Current.ColorMode;
-        set
-        {
-            if (!Enum.IsDefined(value) || value == ColorMode) return;
-            _config.Update(config => config.ColorMode = value);
-            OnPropertyChanged();
-            ColorModeChanged?.Invoke();
-        }
-    }
-
-    internal event Action? ColorModeChanged;
-
     // ------------------------------------------------------------ 开机自启
     //
     // 程序恒为管理员，用注册表 Run 项启动会在每次登录时弹 UAC，所以登记的是

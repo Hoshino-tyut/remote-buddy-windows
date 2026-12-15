@@ -109,6 +109,26 @@
 <Setter Property="Size" Value="12"/>
 </Style>
 
+<!-- 设置项标题旁的「i」提示图标：说明文字不再铺在页面上，改为悬停气泡。
+     图标本身不参与命中测试（Icon 构造里设了 IsHitTestVisible=false），
+     气泡要挂在包着标题和图标的外层容器上。 -->
+<Style x:Key="HintIconStyle" TargetType="resources:Icon">
+<Setter Property="Size" Value="12"/>
+<Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+<Setter Property="VerticalAlignment" Value="Center"/>
+<Setter Property="Margin" Value="5,0,0,0"/>
+</Style>
+
+<!-- 悬停出说明气泡的标题区。背景设透明是为了接住鼠标 —— 图标控件本身
+     不参与命中测试，说明要挂在包着标题和图标的外层容器上。 -->
+<Style x:Key="HintHeaderStyle" TargetType="Border">
+<Setter Property="Background" Value="Transparent"/>
+<Setter Property="HorizontalAlignment" Value="Left"/>
+<Setter Property="Cursor" Value="Help"/>
+<Setter Property="ToolTipService.InitialShowDelay" Value="200"/>
+<Setter Property="ToolTipService.ShowDuration" Value="20000"/>
+</Style>
+
 <!-- ── 侧栏导航项 ──
  macOS 的做法：没选中的行就是透明底，只有选中的那一行铺系统蓝、字变白。
  以前这里给未选中项也刷了一块 #3E3E42 的实心灰，视觉上变成一排灰块，

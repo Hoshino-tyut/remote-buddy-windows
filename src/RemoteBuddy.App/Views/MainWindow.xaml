@@ -70,9 +70,9 @@
                                  BorderThickness="0"/>
                 </Grid>
 
-                <!-- Navigation Buttons: 3 Groups
-                     每一项都用同一个 NavItemStyle，图标列宽由样式固定为 24px，
-                     所以「通用」和「权限与驱动」文字长度不同，图标也严格纵向对齐。
+                <!-- Navigation Buttons: 全部等高、等间距排列，不画分组留白也不画分割线。
+                     每一项都用同一个 NavItemStyle，图标列宽由样式固定为 22px，
+                     所以文字长度不同，图标也严格纵向对齐。
                      选中态：背景系统蓝 + 文字图标变白（NavBackgroundBrush / NavTextBrush）。 -->
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="10,2">
@@ -120,9 +120,6 @@
                             </Grid>
                         </Button>
 
-                        <!-- 组间留白：macOS 侧栏靠间距分组，不画分割线 -->
-                        <Border Height="18"/>
-
                         <!-- Group 2: 按键映射 -->
                         <Button Style="{StaticResource NavItemStyle}"
                                 Background="{Binding ActivePageName, Converter={StaticResource NavBackgroundBrush}, ConverterParameter=Mapping}"
@@ -138,8 +135,6 @@
                                 <TextBlock Text="按键映射" Style="{StaticResource NavLabelStyle}"/>
                             </Grid>
                         </Button>
-
-                        <Border Height="18"/>
 
                         <!-- Group 3: 关于 -->
                         <Button Style="{StaticResource NavItemStyle}"

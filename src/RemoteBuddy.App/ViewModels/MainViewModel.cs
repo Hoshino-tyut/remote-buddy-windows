@@ -2495,7 +2495,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             RuntimeLogSizeBytes: logSize,
             SystemUptimeSeconds: Environment.TickCount64 / 1000,
             AppLanguage: string.IsNullOrWhiteSpace(cfg.Language) ? "system" : cfg.Language,
-            ColorMode: cfg.ColorMode.ToString(),
             OnboardingCompleted: cfg.HasCompletedOnboarding,
             OnboardingSkipped: cfg.HasSkippedOnboarding,
             SavedRemoteCount: cfg.Devices.Count,

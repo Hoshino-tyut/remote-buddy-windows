@@ -5,8 +5,6 @@ using System.Windows;
 using System.Globalization;
 using System.Windows.Data;
 using System.Windows.Media;
-using Microsoft.Win32;
-using RemoteBuddy.Core.Models;
 
 namespace RemoteBuddy.App.Resources;
 
@@ -147,7 +145,6 @@ internal static class UiTheme
     };
 
     private static readonly Dictionary<string, ThemeColor> ColorSources = new();
-    private static bool? _isLight;
 
     /// <summary>
     /// 主题色定义的全部资源键。
@@ -160,41 +157,30 @@ internal static class UiTheme
             .Concat(SharedColors.Keys)
             .Concat(FixedColors.Keys);
 
-    internal static bool ResolveLight(ColorMode mode, bool systemIsLight) => mode switch
+    /// <summary>
+    /// 界面固定浅色外观：启动时把浅色这一套写进应用资源，之后不再跟随系统，也不提供切换。
+    /// </summary>
+    internal static void Apply(Application application)
     {
-        ColorMode.Light => true,
-        ColorMode.Dark => false,
-        _ => systemIsLight
-    };
-
-    internal static void Apply(Application application, ColorMode mode)
-    {
-        bool isLight = ResolveLight(mode, mode == ColorMode.System && ReadSystemLightPreference());
-        if (_isLight == isLight) return;
-
-#pragma warning disable WPF0001 // Use the WPF Fluent palette for native controls and window chrome.
-        application.ThemeMode = isLight ? ThemeMode.Light : ThemeMode.Dark;
+#pragma warning disable WPF0001 // Use the WPF Fluent light palette for native controls and window chrome.
+        application.ThemeMode = ThemeMode.Light;
 #pragma warning restore WPF0001
 
-        FillResources(application.Resources, isLight);
+        FillResources(application.Resources);
     }
 
     /// <summary>
-    /// 把当前外观的全部主题色写进任意资源字典。
+    /// 把固定浅色主题的全部主题色写进任意资源字典。
     ///
     /// 和 <see cref="Apply"/> 分开的原因：界面测试不能创建 Application 实例，
     /// 否则 Application.Current 会被绑到某条测试线程上，之后别的测试在另一条
     /// 线程里解析 DynamicResource 就会撞线程亲和校验。测试改用这条入口，
     /// 往自己的字典里灌颜色，全程不碰进程级全局状态。
     /// </summary>
-    internal static void FillResources(ResourceDictionary resources, bool isLight)
+    internal static void FillResources(ResourceDictionary resources)
     {
-        _isLight = isLight;
         foreach (var (dark, light) in LightColors)
-        {
-            string value = isLight ? light : dark;
-            UpdateBrush(resources, ResourceKey(dark), value);
-        }
+            UpdateBrush(resources, ResourceKey(dark), light);
         foreach (var (key, dark) in SharedColors)
             UpdateBrush(resources, key, ResolveColor(dark));
         foreach (var (key, value) in FixedColors)
@@ -213,8 +199,9 @@ internal static class UiTheme
 
     private static string ResourceKey(string color) => $"Palette_{color[1..].ToUpperInvariant()}";
 
+    // 界面恒为浅色：共用色里的深色基准值一律换成浅色表里的对应值。
     private static string ResolveColor(string dark) =>
-        _isLight == true && LightColors.TryGetValue(dark, out string? light) ? light : dark;
+        LightColors.TryGetValue(dark, out string? light) ? light : dark;
 
     private static void UpdateBrush(ResourceDictionary resources, string key, string value)
     {
@@ -246,13 +233,6 @@ internal static class UiTheme
         }
     }
 
-    private static bool ReadSystemLightPreference()
-    {
-        const string key = @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-        try { return Registry.GetValue(key, "AppsUseLightTheme", 1) is not 0; }
-        catch (System.Security.SecurityException) { return true; }
-        catch (UnauthorizedAccessException) { return true; }
-    }
 }
 
 public sealed class ThemeBrushConverter : IValueConverter

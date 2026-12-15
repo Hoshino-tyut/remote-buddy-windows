@@ -486,10 +486,11 @@
         <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}"/>
         <Setter Property="ItemContainerStyle" Value="{StaticResource SegmentedItemStyle}"/>
         <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
+        <!-- 均匀撑满整行：5 档时长各占一格，左右缘与卡片内其他控件对齐 -->
         <Setter Property="ItemsPanel">
             <Setter.Value>
                 <ItemsPanelTemplate>
-                    <StackPanel Orientation="Horizontal"/>
+                    <UniformGrid Rows="1"/>
                 </ItemsPanelTemplate>
             </Setter.Value>
         </Setter>
@@ -706,6 +707,15 @@
         <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="HasDropShadow" Value="False"/>
+        <!-- 长说明自动折行：所有气泡内容都是字符串，统一走这个模板，
+             不用每处再套一层 TextBlock。 -->
+        <Setter Property="ContentTemplate">
+            <Setter.Value>
+                <DataTemplate>
+                    <TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="260" LineHeight="18"/>
+                </DataTemplate>
+            </Setter.Value>
+        </Setter>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ToolTip">

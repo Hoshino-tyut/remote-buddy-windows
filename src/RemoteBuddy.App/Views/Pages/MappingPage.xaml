@@ -328,7 +328,8 @@
                             <!-- Long Press Hold-Repeat Option -->
                             <StackPanel Margin="0,0,0,12"
                                         Visibility="{Binding ShowLongPressHoldRepeatOption, Converter={StaticResource BoolToVisibilityConverter}}">
-                                <Button Command="{Binding SelectHoldRepeatCommand}" HorizontalContentAlignment="Left" Padding="16,7">
+                                <Button Command="{Binding SelectHoldRepeatCommand}" HorizontalContentAlignment="Left" Padding="16,7"
+                                        ToolTip="按住 0.35 秒后开始重复单击，松开就停。">
                                     <Button.Style>
                                         <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
                                             <Setter Property="Background" Value="{DynamicResource Palette_25272C}"/>
@@ -349,8 +350,6 @@
                                                    Visibility="{Binding IsHoldRepeatSelected, Converter={StaticResource BoolToVisibilityConverter}}"/>
                                     </StackPanel>
                                 </Button>
-                                <TextBlock Text="按住 0.35 秒后开始重复单击，松开就停。"
-                                           FontSize="11.5" Foreground="{DynamicResource SecondaryTextBrush}" Margin="2,6,0,0" TextWrapping="Wrap"/>
                                 <Border Background="{DynamicResource Palette_3D2E18}" BorderBrush="{DynamicResource Palette_8A5A1A}" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,8,0,0"
                                         Visibility="{Binding ShowRepeatNeedsClickWarning, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <StackPanel Orientation="Horizontal">
@@ -664,11 +663,13 @@
                             <Button DockPanel.Dock="Right" Content="↺ 全部恢复默认" Padding="16,7" VerticalAlignment="Center"
                                     Background="{DynamicResource Palette_382326}" BorderBrush="{DynamicResource Palette_D07578}" Foreground="{DynamicResource Palette_FFD0D0}"
                                     Click="ConfirmResetAllMappings"/>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                <TextBlock Text="全部恢复默认" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
-                                <TextBlock Text="所有按键恢复成刚装好时的样子。"
-                                           FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-                            </StackPanel>
+                            <Border Style="{StaticResource HintHeaderStyle}" VerticalAlignment="Center" Margin="0,0,12,0"
+                                    ToolTip="所有按键恢复成刚装好时的样子。">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="全部恢复默认" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                                    <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                                </StackPanel>
+                            </Border>
                         </DockPanel>
                     </Border>
                 </StackPanel>

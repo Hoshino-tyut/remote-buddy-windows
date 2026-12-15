@@ -4,38 +4,45 @@
              xmlns:resources="clr-namespace:RemoteBuddy.App.Resources">
     <ScrollViewer Style="{DynamicResource PageScrollViewerStyle}" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="0,0,0,24">
-            <!-- Header -->
-            <Grid Margin="0,0,0,20">
+            <!-- Header：副标题收进悬停气泡 -->
+            <Grid Margin="0,0,0,16">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="权限与驱动" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="这里检查软件有没有拿到需要的权限。没拿到的话，点下面的按钮就行。" Style="{StaticResource PageSubtitleStyle}"/>
-                </StackPanel>
+                <Border Grid.Column="0" Style="{StaticResource HintHeaderStyle}" VerticalAlignment="Center"
+                        ToolTip="这里检查软件有没有拿到需要的权限。没拿到的话，点右边的按钮刷新就行。">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="权限与驱动" Style="{StaticResource PageTitleStyle}"/>
+                        <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                    </StackPanel>
+                </Border>
                 <Button Style="{StaticResource PrimaryButtonStyle}" Grid.Column="1" VerticalAlignment="Center" Command="{Binding RefreshStatusFromPageCommand}">
-<StackPanel Orientation="Horizontal" HorizontalAlignment="Center"><resources:Icon Kind="Refresh" Style="{StaticResource IconStyle}" Margin="0,0,6,0"/><TextBlock Text="刷新状态" VerticalAlignment="Center"/></StackPanel>
-</Button>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                        <resources:Icon Kind="Refresh" Style="{StaticResource IconStyle}" Margin="0,0,6,0"/>
+                        <TextBlock Text="刷新状态" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </Grid>
 
-
             <!-- Windows Administrator Privileges -->
-            <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderColorBrush}" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,18,0,0">
+            <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderColorBrush}" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,0,0,12">
                 <StackPanel>
-                    <DockPanel LastChildFill="False" Margin="0,0,0,12">
-                        <TextBlock Text="Windows 管理员权限" FontSize="15" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" DockPanel.Dock="Left"/>
+                    <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                        <Border DockPanel.Dock="Left" Style="{StaticResource HintHeaderStyle}"
+                                ToolTip="读遥控器按键：软件要读系统底层的按键记录，还得往系统设置里写一项开关，所以要管理员权限。&#10;替你打字：想往管理员窗口里打字，软件自己也得是管理员。">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Windows 管理员权限" FontSize="15" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                                <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                            </StackPanel>
+                        </Border>
                         <Border Background="{Binding AdminStatusBadgeBgColor, Converter={StaticResource ThemeBrushConverter}}" BorderBrush="{Binding AdminStatusBadgeBorderColor, Converter={StaticResource ThemeBrushConverter}}" BorderThickness="1" CornerRadius="10" Padding="10,3" DockPanel.Dock="Right">
                             <TextBlock Text="{Binding AdminStatusBadgeText}" Foreground="{Binding AdminStatusBadgeColor, Converter={StaticResource ThemeBrushConverter}}" FontSize="12" FontWeight="Medium"/>
                         </Border>
                     </DockPanel>
 
-                    <TextBlock Text="{Binding AdminStatusDescription}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,14"/>
+                    <TextBlock Text="{Binding AdminStatusDescription}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-                    <StackPanel Margin="0,0,0,12" TextBlock.Foreground="{DynamicResource SecondaryTextBrush}" TextBlock.FontSize="13">
-                        <TextBlock Text="• 读遥控器按键：软件要读系统底层的按键记录，还得往系统设置里写一项开关，所以要管理员权限。" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                        <TextBlock Text="• 替你打字：想往管理员窗口里打字，软件自己也得是管理员。" TextWrapping="Wrap"/>
-                    </StackPanel>
                     <Button Content="以管理员身份重启" Padding="16,7" HorizontalAlignment="Left"
                             Command="{Binding RestartAsAdministratorCommand}"
                             Visibility="{Binding IsAdministrator, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}"/>
@@ -44,27 +51,36 @@
 
             <!-- ETW Button Capture Service -->
             <Border Background="{DynamicResource CardBackgroundBrush}" BorderBrush="{DynamicResource BorderColorBrush}"
-                    BorderThickness="1" CornerRadius="10" Padding="20" Margin="0,18,0,0">
+                    BorderThickness="1" CornerRadius="10" Padding="16">
                 <StackPanel>
-                    <DockPanel LastChildFill="False" Margin="0,0,0,12">
-                        <TextBlock Text="按键捕获" FontSize="15" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" DockPanel.Dock="Left"/>
+                    <DockPanel LastChildFill="False" Margin="0,0,0,10">
+                        <Border DockPanel.Dock="Left" Style="{StaticResource HintHeaderStyle}"
+                                ToolTip="软件靠读系统底层的按键记录，才知道遥控器按了什么。有些按键系统不会主动给，这里负责补上。">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="按键捕获" FontSize="15" FontWeight="Medium" Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                                <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                            </StackPanel>
+                        </Border>
                         <Border Background="{Binding EtwStatusBadgeBgColor, Converter={StaticResource ThemeBrushConverter}}" BorderBrush="{Binding EtwStatusBadgeBorderColor, Converter={StaticResource ThemeBrushConverter}}" BorderThickness="1" CornerRadius="10" Padding="10,3" DockPanel.Dock="Right">
                             <TextBlock Text="{Binding EtwStatusBadgeText}" Foreground="{Binding EtwStatusBadgeColor, Converter={StaticResource ThemeBrushConverter}}" FontSize="12" FontWeight="Medium"/>
                         </Border>
                     </DockPanel>
-                    <TextBlock Text="软件靠读系统底层的按键记录，才知道遥控器按了什么。有些按键系统不会主动给，这里负责补上。"
-                               Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
+
                     <TextBlock Text="{Binding EtwStatusDescription}" Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,12"/>
 
-                    <Border Height="1" Background="{DynamicResource BorderColorBrush}" Margin="0,2,0,12"/>
+                    <Border Height="1" Background="{DynamicResource BorderColorBrush}" Margin="0,0,0,12"/>
                     <DockPanel LastChildFill="False" Margin="0,0,0,8">
-                        <TextBlock Text="系统里的一项开关" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource PrimaryTextBrush}" DockPanel.Dock="Left"/>
+                        <Border DockPanel.Dock="Left" Style="{StaticResource HintHeaderStyle}"
+                                ToolTip="把这个开关打开，软件才能拿到完整的按键信息。">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="系统里的一项开关" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource PrimaryTextBrush}" VerticalAlignment="Center"/>
+                                <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
+                            </StackPanel>
+                        </Border>
                         <TextBlock Text="{Binding BthPortRegistryStatus}" Foreground="{DynamicResource SecondaryTextBrush}"
                                    FontSize="13" VerticalAlignment="Center" DockPanel.Dock="Right"/>
                     </DockPanel>
-                    <TextBlock Text="把这个开关打开，软件才能拿到完整的按键信息。"
-                               Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,12"/>
                     <TextBlock Text="这个开关还没打开。先在上面点「以管理员身份重启」，再回来点刷新。"
                                Foreground="{DynamicResource SecondaryTextBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"
                                Visibility="{Binding BthPortRestartNeedsElevation, Converter={StaticResource BoolToVisibilityConverter}}"/>

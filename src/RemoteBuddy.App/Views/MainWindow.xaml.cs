@@ -501,8 +501,8 @@ public partial class MainWindow : Window
             // 窗口高度是照着它的内容定的，所以这里跟着重新量一次。
             vm.MappingVm.CurrentMappings.CollectionChanged += OnMappingCollectionChanged;
 
-            // 页面里出现提示文字（热词重载结果、启动登记失败）会让页面变高，
-            // 这类变化没有对应的属性可以监听，直接在尺寸变化上来一刀最省事。
+            // 按键映射页的卡片数量会变（连上遥控器、换掉遥控器）；通用页现在是定高布局，
+            // 提示都在行内单行显示，不再改变页面高度。两页都在尺寸变化时重算一次，兜住后续布局调整。
             if (_generalPage != null) _generalPage.SizeChanged += OnSizingPageSizeChanged;
             if (_mappingPage != null) _mappingPage.SizeChanged += OnSizingPageSizeChanged;
 

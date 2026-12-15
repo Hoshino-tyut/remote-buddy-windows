@@ -55,8 +55,8 @@
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
 
-        <!-- 设置行：标签靠左、控件靠右，与上一行统一隔 9 -->
-        <Style x:Key="SettingRowStyle" TargetType="DockPanel">
+        <!-- 设置行：标签靠左、控件靠右，与上一行统一隔 9（DockPanel 或 Grid 都适用） -->
+        <Style x:Key="SettingRowStyle" TargetType="FrameworkElement">
             <Setter Property="Margin" Value="0,9,0,0"/>
         </Style>
     </UserControl.Resources>
@@ -160,22 +160,31 @@
                         <StackPanel>
                             <TextBlock Text="启动与窗口" Style="{StaticResource TileTitleStyle}"/>
 
-                            <DockPanel Style="{StaticResource SettingRowStyle}">
-                                <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBoxStyle}"
-                                          VerticalAlignment="Center"
-                                          IsChecked="{Binding LaunchAtStartup, Mode=TwoWay}"
-                                          AutomationProperties.Name="开机自动启动"
-                                          AutomationProperties.LabeledBy="{Binding ElementName=StartupLabel}"/>
-                                <Border Style="{StaticResource HintHeaderStyle}" ToolTip="登录后自动运行，不弹 UAC。">
+                            <!-- 提示放在标签与开关之间的剩余宽度里：单行省略，不改变卡片高度 -->
+                            <Grid Style="{StaticResource SettingRowStyle}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="0" Style="{StaticResource HintHeaderStyle}" VerticalAlignment="Center"
+                                        ToolTip="登录后自动运行，不弹 UAC。">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock x:Name="StartupLabel" Text="开机自动启动" Style="{StaticResource SettingLabelStyle}"/>
                                         <resources:Icon Kind="Info" Style="{StaticResource HintIconStyle}"/>
                                     </StackPanel>
                                 </Border>
-                            </DockPanel>
-
-                            <TextBlock Text="{Binding StartupHint}" Style="{StaticResource HintTextStyle}" Margin="0,6,0,0"
-                                       Visibility="{Binding StartupHint, Converter={StaticResource StringToVisibilityConverter}}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding StartupHint}" Style="{StaticResource HintTextStyle}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" Margin="8,0,8,0"
+                                           ToolTip="{Binding StartupHint}"
+                                           Visibility="{Binding StartupHint, Converter={StaticResource StringToVisibilityConverter}}"/>
+                                <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}"
+                                          VerticalAlignment="Center"
+                                          IsChecked="{Binding LaunchAtStartup, Mode=TwoWay}"
+                                          AutomationProperties.Name="开机自动启动"
+                                          AutomationProperties.LabeledBy="{Binding ElementName=StartupLabel}"/>
+                            </Grid>
 
                             <DockPanel Style="{StaticResource SettingRowStyle}">
                                 <CheckBox DockPanel.Dock="Right" Style="{StaticResource SwitchCheckBoxStyle}"
@@ -208,7 +217,7 @@
                                           IsChecked="{Binding ShowSuccessActionFeedback, Mode=TwoWay}"
                                           AutomationProperties.Name="成功的也提示"
                                           AutomationProperties.LabeledBy="{Binding ElementName=SuccessFeedbackLabel}"/>
-                                <TextBlock x:Name="SuccessFeedbackLabel" Text="成功的也提示" Style="{StaticResource SubSettingLabelStyle}"/>
+                                <TextBlock x:Name="SuccessFeedbackLabel" Text="成功的也提示" Style="{StaticResource SettingLabelStyle}"/>
                             </DockPanel>
 
                             <DockPanel Style="{StaticResource SettingRowStyle}">
@@ -271,37 +280,45 @@
                                 </StackPanel>
                             </Border>
 
-                            <TextBlock Text="{Binding HotwordSummary}" Style="{StaticResource BodyTextStyle}" Margin="0,9,0,0"/>
+                            <!-- 摘要固定一行：超出建议上限的提示也不会把卡片撑高，完整文字看悬停气泡 -->
+                            <TextBlock Text="{Binding HotwordSummary}" Style="{StaticResource BodyTextStyle}" Margin="0,9,0,0"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding HotwordSummary}"/>
 
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,9,0,0">
-                                <Button Content="编辑热词"
-                                        Command="{Binding EditHotwordsCommand}"
-                                        AutomationProperties.Name="编辑热词清单"
-                                        ToolTip="{Binding HotwordFilePath}"/>
-                                <Button Content="重新加载" Margin="8,0,0,0"
-                                        Command="{Binding ReloadHotwordsCommand}"
-                                        AutomationProperties.Name="重新加载热词"
-                                        ToolTip="改完文件点这里，不用重启">
-                                    <Button.Style>
-                                        <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                            <Style.Triggers>
-                                                <!-- 重建引擎约三秒：这期间按钮改成「重建中…」，比只变灰更明确 -->
-                                                <DataTrigger Binding="{Binding IsReloadingHotwords}" Value="True">
-                                                    <Setter Property="IsEnabled" Value="False"/>
-                                                    <Setter Property="Content" Value="重建中…"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Button.Style>
-                                </Button>
-                            </StackPanel>
-
-                            <TextBlock Text="清单文件改过了，点「重新加载」才生效。" Style="{StaticResource HintTextStyle}"
-                                       Margin="0,8,0,0"
-                                       Visibility="{Binding HotwordsStale, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                            <TextBlock Text="{Binding HotwordHint}" Style="{StaticResource HintTextStyle}"
-                                       Margin="0,6,0,0"
-                                       Visibility="{Binding HotwordHint, Converter={StaticResource StringToVisibilityConverter}}"/>
+                            <!-- 按钮与提示同处一行：提示占左侧剩余宽度，单行省略，卡片高度始终由按钮行决定 -->
+                            <Grid Margin="0,9,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding HotwordHintLine}" Style="{StaticResource HintTextStyle}"
+                                           TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" Margin="0,0,10,0"
+                                           ToolTip="{Binding HotwordHintLine}"
+                                           Visibility="{Binding HotwordHintLine, Converter={StaticResource StringToVisibilityConverter}}"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Button Content="编辑热词"
+                                            Command="{Binding EditHotwordsCommand}"
+                                            AutomationProperties.Name="编辑热词清单"
+                                            ToolTip="{Binding HotwordFilePath}"/>
+                                    <Button Content="重新加载" Margin="8,0,0,0" MinWidth="76"
+                                            Command="{Binding ReloadHotwordsCommand}"
+                                            AutomationProperties.Name="重新加载热词"
+                                            ToolTip="改完文件点这里，不用重启">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                                                <Style.Triggers>
+                                                    <!-- 重建引擎约三秒：这期间按钮改成「重建中…」，比只变灰更明确 -->
+                                                    <DataTrigger Binding="{Binding IsReloadingHotwords}" Value="True">
+                                                        <Setter Property="IsEnabled" Value="False"/>
+                                                        <Setter Property="Content" Value="重建中…"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </Border>
                 </StackPanel>

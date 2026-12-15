@@ -916,7 +916,10 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
 
     private string _startupHint = string.Empty;
 
-    /// <summary>开关下方的补充说明；为空时界面不显示这一行。</summary>
+    /// <summary>
+    /// 开机自启操作的结果提示；为空时那段空间什么都不显示。
+    /// 界面把它放在标签与开关之间的剩余宽度里（单行省略），不会把卡片撑高。
+    /// </summary>
     public string StartupHint
     {
         get => _startupHint;
@@ -960,7 +963,10 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     public bool HotwordsStale
     {
         get => _hotwordsStale;
-        private set => SetProperty(ref _hotwordsStale, value);
+        private set
+        {
+            if (SetProperty(ref _hotwordsStale, value)) OnPropertyChanged(nameof(HotwordHintLine));
+        }
     }
 
     /// <summary>比对版本戳。进通用页和每次刷新状态时调一下，够及时也够便宜。</summary>
@@ -975,6 +981,8 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
                 return;
             }
             if (stamp == baseline) return;
+            // 上一次的操作结果已经过时，先让位给「清单改过了」这条提示。
+            HotwordHint = string.Empty;
             HotwordsStale = true;
         }
         catch
@@ -1006,7 +1014,24 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     public string HotwordHint
     {
         get => _hotwordHint;
-        private set => SetProperty(ref _hotwordHint, value);
+        private set
+        {
+            if (SetProperty(ref _hotwordHint, value)) OnPropertyChanged(nameof(HotwordHintLine));
+        }
+    }
+
+    /// <summary>
+    /// 热词卡按钮行左侧的提示（单行省略，不改变卡片高度）：
+    /// 重建中优先，其次是本次操作结果，最后才是「清单改过了」。
+    /// </summary>
+    public string HotwordHintLine
+    {
+        get
+        {
+            if (IsReloadingHotwords) return "正在重建识别引擎，大约三秒…";
+            if (!string.IsNullOrEmpty(HotwordHint)) return HotwordHint;
+            return HotwordsStale ? "清单文件改过了，点「重新加载」才生效。" : string.Empty;
+        }
     }
 
     private bool _isReloadingHotwords;
@@ -1014,7 +1039,10 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     public bool IsReloadingHotwords
     {
         get => _isReloadingHotwords;
-        private set => SetProperty(ref _isReloadingHotwords, value);
+        private set
+        {
+            if (SetProperty(ref _isReloadingHotwords, value)) OnPropertyChanged(nameof(HotwordHintLine));
+        }
     }
 
     [RelayCommand]

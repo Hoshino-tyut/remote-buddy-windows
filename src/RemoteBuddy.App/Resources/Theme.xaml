@@ -282,12 +282,7 @@
 <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
 </Style>
 
-<!-- 属于分组的第二条及以后设置项：左侧缩进一点，表明归属上一行 -->
-<Style x:Key="SubSettingLabelStyle" TargetType="TextBlock" BasedOn="{StaticResource SettingLabelStyle}">
-<Setter Property="Margin" Value="16,0,0,0"/>
-</Style>
-
-<!-- 说明小字：比正文轻一号、次色、自动换行。别再借用缩进的标签样式去改前景色。 -->
+<!-- 说明小字：比正文轻一号、次色、自动换行。 -->
 <Style x:Key="HintTextStyle" TargetType="TextBlock">
 <Setter Property="FontSize" Value="12"/>
 <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>

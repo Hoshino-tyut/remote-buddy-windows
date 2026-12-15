@@ -2905,8 +2905,22 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
         // 增益标定：会话结束时把本段原始音频落盘（仅诊断开关打开时生效）。
         FlushGainCapture();
 
+        int connection = _connectionGeneration;
+        int session = _sessionGeneration;
         _voiceArbiter?.Release(this);
-        _voiceNotifications.Enqueue(() => VoiceSessionEnded?.Invoke(bluetoothAddress));
+        _voiceNotifications.Enqueue(() =>
+        {
+            bool isCurrent;
+            lock (_stateLock)
+            {
+                // 新的会话已经开始（代次前进）时，这条旧会话的结束通知已过期：
+                // 再发出去会让上层把刚开的新会话误当成该结束的那一轮。
+                isCurrent = connection == _connectionGeneration && session == _sessionGeneration;
+            }
+
+            if (isCurrent) VoiceSessionEnded?.Invoke(bluetoothAddress);
+            else AppLogger.Debug("Skip stale VoiceSessionEnded notification", "BluetoothManager");
+        });
     }
 
     /// <summary>
@@ -3002,6 +3016,13 @@ public sealed class WinRtBluetoothManager : IBluetoothManager
     /// 连续语音模式下每上屏一段就重来一次，长时间连着说也不会被总时长掐断。
     /// </summary>
     public void ExtendVoiceSession() => Volatile.Write(ref _sessionStartedTimeMs, Environment.TickCount64);
+
+    /// <summary>
+    /// 把当前已累积的音频原子地取成一份会话快照并清空实时缓冲。
+    /// 松手时调用，保证下一轮会话的清空 / 追加不会串进这一轮。
+    /// </summary>
+    public ISpeechRecognition? CaptureSpeechRecognition() =>
+        Volatile.Read(ref _speechRecognizer)?.CaptureRecognition();
 
     /// <summary>
     /// 对本次会话累积的音频做一次性识别，返回识别文字。

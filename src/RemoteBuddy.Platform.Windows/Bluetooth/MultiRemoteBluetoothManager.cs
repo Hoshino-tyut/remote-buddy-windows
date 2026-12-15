@@ -128,6 +128,13 @@ public sealed class MultiRemoteBluetoothManager : IBluetoothManager
 
     public string RecognizeSpeech() => ActiveVoiceOwner?.RecognizeSpeech() ?? string.Empty;
 
+    /// <summary>
+    /// 松手那一刻取走当前会话的音频快照。归属者优先走仲裁器，
+    /// 仲裁器已释放时退回本次会话开始时记下的归属者（同 <see cref="RecognizeSpeech"/>）。
+    /// </summary>
+    public ISpeechRecognition? CaptureSpeechRecognition() =>
+        ActiveVoiceOwner?.CaptureSpeechRecognition() ?? _speechRecognizer?.CaptureRecognition();
+
     /// <summary>上一次识别为什么没出字。没有活跃会话时按「引擎没挂上」算。</summary>
     public SpeechEmptyReason LastSpeechEmptyReason =>
         ActiveVoiceOwner?.LastSpeechEmptyReason ?? SpeechEmptyReason.NoEngine;

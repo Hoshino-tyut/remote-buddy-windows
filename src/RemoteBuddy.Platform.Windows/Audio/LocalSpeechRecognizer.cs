@@ -205,65 +205,139 @@ public sealed class LocalSpeechRecognizer : IDisposable
     /// </summary>
     public string Recognize()
     {
-        float[] samples;
-        SherpaOnnx.OfflineRecognizer recognizer;
+        using var snapshot = CaptureRecognition();
+        return snapshot.Recognize();
+    }
+
+    /// <summary>
+    /// 把当前缓冲里的音频原样取成一份独立快照并清空实时缓冲，但暂不解码。
+    ///
+    /// 松手那一刻调用它：此后新会话开始 / 清空 / 追加音频都碰不到这份快照，
+    /// 后台解码晚几秒开始也不会识别成别人的话。
+    /// </summary>
+    public ISpeechRecognition CaptureRecognition()
+    {
+        float[]? samples = null;
+        SherpaOnnx.OfflineRecognizer? recognizer = null;
+        SpeechEmptyReason earlyReason = SpeechEmptyReason.None;
+        bool faulted;
+
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
 
             // 引擎崩过一次之后句柄就不可用了，再送只会重复崩。
             // 上层看到这个空结果 + 「引擎故障」就会去重建，不是当成用户没说话。
-            if (IsFaulted)
+            faulted = IsFaulted;
+            if (faulted)
             {
                 _buffer.Clear();
-                LastEmptyReason = SpeechEmptyReason.NoEngine;
-                return string.Empty;
+                earlyReason = SpeechEmptyReason.NoEngine;
             }
-
-            // 少于 0.1 秒的音频几乎必然是误触，不送进模型。
-            if (_buffer.Count < 1600)
+            else if (_buffer.Count < 1600)
             {
-                LastEmptyReason = SpeechEmptyReason.TooShort;
-                return string.Empty;
+                // 少于 0.1 秒的音频几乎必然是误触，不送进模型。
+                // 与旧实现一致：极短缓冲不清空，让它自然失效即可。
+                earlyReason = SpeechEmptyReason.TooShort;
             }
-
-            if (_recognizer is null)
+            else if (_recognizer is null)
             {
-                LastEmptyReason = SpeechEmptyReason.NoEngine;
-                return string.Empty;
+                earlyReason = SpeechEmptyReason.NoEngine;
             }
+            else
+            {
+                samples = _buffer.ToArray();
+                _buffer.Clear();
+                recognizer = _recognizer;
 
-            samples = _buffer.ToArray();
-            _buffer.Clear();
-            recognizer = _recognizer;
-
-            // 先登记再解码：登记发生在锁内， Dispose 也看这个计数，
-            // 所以「登记之后被 Dispose」不会释放到正在使用的句柄。
-            _activeRecognitions++;
+                // 先登记再解码：登记发生在锁内，Dispose 也看这个计数，
+                // 所以「登记之后被 Dispose」不会释放到正在使用的句柄。
+                _activeRecognitions++;
+            }
         }
 
-        try
+        if (samples is null)
         {
-            string text;
-            // 同一个引擎同时只跑一路解码。原本这里是裸调用，两路进来就是未定义行为。
-            lock (_decodeGate)
+            LastEmptyReason = earlyReason;
+            return new EmptySpeechRecognition(earlyReason, faulted);
+        }
+
+        return new CapturedSpeechRecognition(this, recognizer!, samples);
+    }
+
+    /// <summary>没拿到任何音频时返回的空快照，只携带原因。</summary>
+    private sealed class EmptySpeechRecognition(SpeechEmptyReason reason, bool faulted) : ISpeechRecognition
+    {
+        public SpeechEmptyReason EmptyReason { get; } = reason;
+
+        public bool IsFaulted { get; } = faulted;
+
+        public string Recognize() => string.Empty;
+
+        public void Dispose() { }
+    }
+
+    /// <summary>
+    /// 已经从实时缓冲摘出来的一段音频。解码串行在 <see cref="_decodeGate"/> 上，
+    /// 无论识别成功、异常还是中途放弃，都必须把占用登记还回去。
+    /// </summary>
+    private sealed class CapturedSpeechRecognition(
+        LocalSpeechRecognizer owner,
+        SherpaOnnx.OfflineRecognizer recognizer,
+        float[] samples) : ISpeechRecognition
+    {
+        private int _released;
+        private int _recognized;
+        private string? _text;
+        private SpeechEmptyReason _emptyReason;
+        private bool _faulted;
+
+        public SpeechEmptyReason EmptyReason => _emptyReason;
+
+        public bool IsFaulted => _faulted;
+
+        public string Recognize()
+        {
+            if (Interlocked.Exchange(ref _recognized, 1) != 0)
             {
-                text = DecodeInChunks(recognizer, samples);
+                return _text ?? string.Empty;
             }
 
-            // 空结果的两种来源必须分开：静音是采集的锅，没吐出字是模型的锅。
-            // 崩过的那一段不算「没听清」—— 那时报告的是引擎状态，不是用户的口齿。
-            LastEmptyReason = text.Length > 0
-                ? SpeechEmptyReason.None
-                : IsFaulted ? SpeechEmptyReason.NoEngine
-                : IsEssentiallySilent(samples) ? SpeechEmptyReason.TooQuiet
-                : SpeechEmptyReason.NoTranscript;
+            try
+            {
+                string text;
+                // 同一个引擎同时只跑一路解码。原本这里是裸调用，两路进来就是未定义行为。
+                lock (owner._decodeGate)
+                {
+                    text = owner.DecodeInChunks(recognizer, samples);
+                }
 
-            return text;
+                _faulted = owner.IsFaulted;
+                // 空结果的两种来源必须分开：静音是采集的锅，没吐出字是模型的锅。
+                // 崩过的那一段不算「没听清」—— 那时报告的是引擎状态，不是用户的口齿。
+                _emptyReason = text.Length > 0
+                    ? SpeechEmptyReason.None
+                    : _faulted ? SpeechEmptyReason.NoEngine
+                    : IsEssentiallySilent(samples) ? SpeechEmptyReason.TooQuiet
+                    : SpeechEmptyReason.NoTranscript;
+                owner.LastEmptyReason = _emptyReason;
+                _text = text;
+                return text;
+            }
+            finally
+            {
+                ReleaseOnce();
+            }
         }
-        finally
+
+        public void Dispose() => ReleaseOnce();
+
+        private void ReleaseOnce()
         {
-            ReleaseRecognition();
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                owner.ReleaseRecognition();
+            }
         }
     }
 

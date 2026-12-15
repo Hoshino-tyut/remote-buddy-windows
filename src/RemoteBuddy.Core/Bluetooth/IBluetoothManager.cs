@@ -46,6 +46,24 @@ public enum SpeechEmptyReason
     NoEngine
 }
 
+/// <summary>
+/// 一次语音会话在松手那一刻从识别器里取走的音频快照。
+///
+/// 取走以后这份音频就与识别器的实时缓冲无关：下一轮会话开始时清空缓冲、
+/// 或者继续追加新音频，都不会动到它。解码可以晚一点在后台线程里做。
+/// </summary>
+public interface ISpeechRecognition : IDisposable
+{
+    /// <summary>对这份快照做识别，返回文字；没识别出来时为空字符串。</summary>
+    string Recognize();
+
+    /// <summary>这份快照没出字时的原因；有文字时为 <see cref="SpeechEmptyReason.None"/>。</summary>
+    SpeechEmptyReason EmptyReason { get; }
+
+    /// <summary>识别时引擎是否已经处于故障状态。</summary>
+    bool IsFaulted { get; }
+}
+
 public interface IBluetoothManager : IDisposable
 {
     bool IsScanning { get; }
@@ -84,6 +102,13 @@ public interface IBluetoothManager : IDisposable
     bool HasSpeechRecognizer => false;
     void ResetSpeechBuffer() { }
     string RecognizeSpeech() => string.Empty;
+
+    /// <summary>
+    /// 把当前已累积的音频原子地取成一份会话快照并清空实时缓冲。
+    /// 松手时调用，保证下一轮会话的清空/追加不会污染这一轮的音频。
+    /// 未注入识别引擎的实现返回 null，调用方退回旧的 <see cref="RecognizeSpeech"/> 路径。
+    /// </summary>
+    ISpeechRecognition? CaptureSpeechRecognition() => null;
 
     /// <summary>上一次识别为空的原因，用于把白说率拆成「太短 / 静音 / 没听清 / 无引擎」。</summary>
     SpeechEmptyReason LastSpeechEmptyReason => SpeechEmptyReason.None;

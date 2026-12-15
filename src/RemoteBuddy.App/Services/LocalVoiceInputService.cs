@@ -59,10 +59,156 @@ public readonly record struct VoiceInputResult(
 }
 
 /// <summary>
+/// 一次语音会话的句柄：锁定的目标窗口、触发方式、松手时刻与音频快照都归它自己。
+///
+/// 快速连说两句时，上一句还在后台识别，下一句已经开始并清空了实时缓冲。
+/// 以前所有会话共用一份字段，旧后台任务会取走新会话的音频和目标窗口；
+/// 现在每个句柄只碰自己的东西，两句互不串音、互不抢目标。
+/// </summary>
+public sealed class VoiceInputSession
+{
+    private readonly object _captureLock = new();
+    private readonly LocalVoiceInputService _owner;
+    private long _releaseTicks;
+    private bool _captureClaimed;
+    private ISpeechRecognition? _capture;
+    private int _ended;
+    private int _cancelled;
+    private VoiceInputResult _result;
+
+    internal VoiceInputSession(
+        LocalVoiceInputService owner,
+        int sessionId,
+        VoiceTriggerMode triggerMode,
+        CommonPhraseTarget? target,
+        long pressTicks)
+    {
+        _owner = owner;
+        SessionId = sessionId;
+        TriggerMode = triggerMode;
+        Target = target;
+        PressTicks = pressTicks;
+    }
+
+    /// <summary>会话编号，用于会话摘要日志。</summary>
+    public int SessionId { get; }
+
+    /// <summary>本次会话的触发方式。</summary>
+    public VoiceTriggerMode TriggerMode { get; }
+
+    internal LocalVoiceInputService Owner => _owner;
+
+    internal CommonPhraseTarget? Target { get; }
+
+    internal long PressTicks { get; }
+
+    internal long ReleaseTicks => Volatile.Read(ref _releaseTicks);
+
+    internal bool IsCancelled => Volatile.Read(ref _cancelled) != 0;
+
+    internal void MarkReleased()
+    {
+        Interlocked.CompareExchange(ref _releaseTicks, Stopwatch.GetTimestamp(), 0);
+    }
+
+    /// <summary>只在第一次调用时把当前识别音频取成快照；后续调用返回同一份。</summary>
+    internal void CaptureIfNeeded()
+    {
+        if (IsCancelled) return;
+        lock (_captureLock)
+        {
+            if (_captureClaimed || IsCancelled) return;
+            _captureClaimed = true;
+            try
+            {
+                _capture = _owner.CaptureAudio();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("取走本次语音音频快照失败", ex, "LocalVoiceInput");
+                _capture = null;
+            }
+        }
+    }
+
+    /// <summary>把音频快照的所有权交给识别流程；之后取消不会再提前释放它。</summary>
+    internal ISpeechRecognition? TakeCaptureForRecognition()
+    {
+        CaptureIfNeeded();
+        lock (_captureLock)
+        {
+            var capture = _capture;
+            _capture = null;
+            return capture;
+        }
+    }
+
+    /// <summary>作废这次会话（断开、清理或新会话顶掉旧会话时调用）。</summary>
+    internal void Cancel()
+    {
+        Interlocked.Exchange(ref _cancelled, 1);
+        ISpeechRecognition? capture;
+        lock (_captureLock)
+        {
+            _captureClaimed = true;
+            capture = _capture;
+            _capture = null;
+        }
+        capture?.Dispose();
+    }
+
+    internal VoiceInputResult Complete()
+    {
+        if (Interlocked.Exchange(ref _ended, 1) != 0)
+        {
+            return _result;
+        }
+
+        if (IsCancelled)
+        {
+            // 被取消的会话不再解码、不上屏，也不写摘要日志。
+            ISpeechRecognition? pending;
+            lock (_captureLock)
+            {
+                pending = _capture;
+                _capture = null;
+            }
+            pending?.Dispose();
+            _result = new VoiceInputResult(string.Empty, VoiceInputOutcome.NoSpeech, false);
+            return _result;
+        }
+
+        long startTicks = Stopwatch.GetTimestamp();
+
+        // 松手（或上一段结束）到真正开始解码之间的空档：排空残余音频 + 线程调度。
+        long baselineTicks = ReleaseTicks != 0 ? ReleaseTicks : startTicks;
+        int waitMs = LocalVoiceInputService.ElapsedMs(baselineTicks, startTicks);
+
+        var (result, decodeMs, injectMs) = _owner.RecognizeAndInsert(this);
+        int charCount = result.Text.Length;
+        int totalMs = LocalVoiceInputService.ElapsedMs(baselineTicks, Stopwatch.GetTimestamp());
+
+        AppLogger.Info(
+            VoiceSessionSummary.Format(
+                SessionId,
+                TriggerMode,
+                new VoiceSessionTiming(totalMs, waitMs, decodeMs, injectMs),
+                targetLockedAtStart: Target is not null,
+                result.Outcome,
+                charCount,
+                result.EmptyReason),
+            "LocalVoiceInput");
+
+        _result = result;
+        return result;
+    }
+}
+
+/// <summary>
 /// 本地语音输入服务。
 ///
-/// 流程：会话开始时锁定目标窗口 → 说话期间累积音频 → 松手后一次性识别
-/// → 注入目标窗口 → 可选发送回车。
+/// 流程：会话开始时锁定目标窗口 → 说话期间累积音频 → 松手时取走音频快照
+/// → 识别 → 注入目标窗口 → 可选发送回车。
 ///
 /// 采用「松手后一次性上屏」而非「边说边出字」：流式上屏缺少右侧上下文，
 /// 同音字判断不准，屏上文字会反复闪烁替换，且会打断口述思路。
@@ -85,20 +231,17 @@ public sealed class LocalVoiceInputService
 
     private static int _nextSessionId;
 
+    private readonly object _sync = new();
     private readonly ICommonPhraseInserter _inserter;
     private readonly Func<string> _recognize;
     private readonly Action _resetBuffer;
     private readonly Func<bool> _sendEnter;
     private readonly Func<SpeechEmptyReason>? _emptyReason;
     private readonly TimeSpan _enterSettleDelay;
-    private bool _sendEnterAfterInsert;
-    private CommonPhraseTarget? _capturedTarget;
-
-    private int _sessionId;
-    private bool _sessionActive;
-    private long _pressTicks;
-    private long _releaseTicks;
-    private VoiceTriggerMode _triggerMode = VoiceTriggerMode.HoldToTalk;
+    private readonly Func<ISpeechRecognition?>? _captureAudio;
+    private readonly Func<bool>? _recognizerFaulted;
+    private volatile bool _sendEnterAfterInsert;
+    private VoiceInputSession? _latestSession;
 
     public LocalVoiceInputService(
         ICommonPhraseInserter inserter,
@@ -108,7 +251,8 @@ public sealed class LocalVoiceInputService
         bool sendEnterAfterInsert = true,
         Func<SpeechEmptyReason>? emptyReason = null,
         TimeSpan? enterSettleDelay = null,
-        Func<bool>? recognizerFaulted = null)
+        Func<bool>? recognizerFaulted = null,
+        Func<ISpeechRecognition?>? captureAudio = null)
     {
         _inserter = inserter ?? throw new ArgumentNullException(nameof(inserter));
         _recognize = recognize ?? throw new ArgumentNullException(nameof(recognize));
@@ -118,15 +262,8 @@ public sealed class LocalVoiceInputService
         _emptyReason = emptyReason;
         _enterSettleDelay = enterSettleDelay ?? DefaultEnterSettleDelay;
         _recognizerFaulted = recognizerFaulted;
+        _captureAudio = captureAudio;
     }
-
-    /// <summary>
-    /// 引擎是否已经处在「崩过一次、句柄可能坏了」的状态。
-    ///
-    /// 蓝牙层会把原生解码的异常吞掉并返回空字符串（它不能让异常顺着音频线程炸出去），
-    /// 所以这里必须有第二个信息来源，否则空结果一律会被当成「没听清」。
-    /// </summary>
-    private readonly Func<bool>? _recognizerFaulted;
 
     /// <summary>
     /// 最近一次识别出的文字。用于界面展示与排查问题。
@@ -142,27 +279,36 @@ public sealed class LocalVoiceInputService
     /// <summary>
     /// 会话开始：清空识别缓冲，并锁定当前前台窗口作为注入目标。
     /// 必须在识别之前锁定，否则文字可能被打进错误的窗口。
+    /// 返回的会话句柄要一路带到松手结束，后续方法只操作句柄对应的那一轮。
     /// </summary>
-    public void BeginSession(VoiceTriggerMode triggerMode = VoiceTriggerMode.HoldToTalk)
+    public VoiceInputSession BeginSession(VoiceTriggerMode triggerMode = VoiceTriggerMode.HoldToTalk)
     {
         _resetBuffer();
-        _capturedTarget = _inserter.CaptureTarget();
-        LastRecognizedText = string.Empty;
+        var capturedTarget = _inserter.CaptureTarget();
 
-        _triggerMode = triggerMode;
-        _sessionId = Interlocked.Increment(ref _nextSessionId);
-        _sessionActive = true;
-        _pressTicks = Stopwatch.GetTimestamp();
-        _releaseTicks = 0;
+        var session = new VoiceInputSession(
+            this,
+            Interlocked.Increment(ref _nextSessionId),
+            triggerMode,
+            capturedTarget,
+            Stopwatch.GetTimestamp());
 
-        if (_capturedTarget is null)
+        lock (_sync)
+        {
+            _latestSession = session;
+            LastRecognizedText = string.Empty;
+        }
+
+        if (capturedTarget is null)
         {
             AppLogger.Warn("语音会话开始时未能锁定目标窗口，识别结果将无法注入", "LocalVoiceInput");
         }
         else
         {
-            AppLogger.Info($"语音会话已锁定目标窗口（进程 {_capturedTarget.ProcessId}）", "LocalVoiceInput");
+            AppLogger.Info($"语音会话已锁定目标窗口（进程 {capturedTarget.ProcessId}）", "LocalVoiceInput");
         }
+
+        return session;
     }
 
     /// <summary>
@@ -172,7 +318,21 @@ public sealed class LocalVoiceInputService
     /// </summary>
     public void MarkKeyReleased()
     {
-        if (_sessionActive) _releaseTicks = Stopwatch.GetTimestamp();
+        VoiceInputSession? latest;
+        lock (_sync) latest = _latestSession;
+        if (latest is not null) MarkKeyReleased(latest);
+    }
+
+    /// <summary>
+    /// 指定会话松手：记下时刻并立刻把本段音频取成快照。
+    /// 快照必须在下一轮会话清空共享缓冲之前取走，否则上一句会被清掉或错拿成下一句。
+    /// </summary>
+    public void MarkKeyReleased(VoiceInputSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        EnsureOwned(session);
+        session.MarkReleased();
+        session.CaptureIfNeeded();
     }
 
     /// <summary>
@@ -181,43 +341,57 @@ public sealed class LocalVoiceInputService
     /// </summary>
     public VoiceInputResult EndSession()
     {
-        // 先把目标窗口取走再识别：识别要几百毫秒，这段时间里用户可能又按了一次语音键，
-        // 那会把 _capturedTarget 换成新窗口。取走之后再识别，上一段文字才不会打进新窗口。
-        var target = _capturedTarget;
-        _capturedTarget = null;
-        return RunSession(target);
+        VoiceInputSession? latest;
+        lock (_sync) latest = _latestSession;
+        return latest is null
+            ? new VoiceInputResult(string.Empty, VoiceInputOutcome.NoSpeech, false)
+            : EndSession(latest);
     }
 
-    private VoiceInputResult RunSession(CommonPhraseTarget? target)
+    /// <summary>
+    /// 结束指定会话。每个句柄只使用自己锁定的目标和音频快照，
+    /// 因此上一句的后台任务晚于下一句开始执行也不会串音或抢窗口。
+    /// </summary>
+    public VoiceInputResult EndSession(VoiceInputSession session)
     {
-        long startTicks = Stopwatch.GetTimestamp();
+        ArgumentNullException.ThrowIfNull(session);
+        EnsureOwned(session);
+        return session.Complete();
+    }
 
-        // 松手（或上一段结束）到真正开始解码之间的空档：排空残余音频 + 线程调度。
-        long baselineTicks = _releaseTicks != 0 ? _releaseTicks : startTicks;
-        int waitMs = ElapsedMs(baselineTicks, startTicks);
+    /// <summary>
+    /// 作废一轮尚未进入识别的会话（断开、清理或新会话顶掉旧会话时调用）。
+    /// 会释放该会话已取走的音频快照，不执行识别与上屏。
+    /// </summary>
+    public void CancelSession(VoiceInputSession? session)
+    {
+        if (session is null || !ReferenceEquals(session.Owner, this)) return;
+        session.Cancel();
+    }
 
-        var (result, decodeMs, injectMs) = RecognizeAndInsert(target);
-        int charCount = result.Text.Length;
-
-        if (_sessionActive)
+    private void EnsureOwned(VoiceInputSession session)
+    {
+        if (!ReferenceEquals(session.Owner, this))
         {
-            int totalMs = ElapsedMs(baselineTicks, Stopwatch.GetTimestamp());
-            AppLogger.Info(
-                VoiceSessionSummary.Format(
-                    _sessionId,
-                    _triggerMode,
-                    new VoiceSessionTiming(totalMs, waitMs, decodeMs, injectMs),
-                    targetLockedAtStart: target is not null,
-                    result.Outcome,
-                    charCount,
-                    _emptyReason?.Invoke() ?? SpeechEmptyReason.None),
-                "LocalVoiceInput");
+            throw new ArgumentException("该语音会话不属于当前语音输入服务。", nameof(session));
         }
+    }
 
-        _sessionActive = false;
-        _releaseTicks = 0;
+    internal static int ElapsedMs(long startTicks, long endTicks) =>
+        (int)Math.Round((endTicks - startTicks) * 1000.0 / Stopwatch.Frequency);
 
-        return result;
+    internal ISpeechRecognition? CaptureAudio() => _captureAudio?.Invoke();
+
+    internal void RecordRecognizedText(VoiceInputSession session, string text)
+    {
+        lock (_sync)
+        {
+            // 已经开了新一轮会话时不要把上一句的结果写成「最近识别」。
+            if (ReferenceEquals(_latestSession, session))
+            {
+                LastRecognizedText = text;
+            }
+        }
     }
 
     /// <summary>
@@ -233,18 +407,42 @@ public sealed class LocalVoiceInputService
         return false;
     }
 
-    private (VoiceInputResult Result, int DecodeMs, int InjectMs) RecognizeAndInsert(CommonPhraseTarget? target)
+    internal (VoiceInputResult Result, int DecodeMs, int InjectMs) RecognizeAndInsert(VoiceInputSession session)
     {
         string text;
+        SpeechEmptyReason emptyReason = SpeechEmptyReason.None;
+        bool faultedAtRecognition = false;
+        ISpeechRecognition? capture = null;
         long decodeStart = Stopwatch.GetTimestamp();
+
         try
         {
-            text = _recognize();
+            if (_captureAudio is not null)
+            {
+                capture = session.TakeCaptureForRecognition();
+                if (capture is not null)
+                {
+                    text = capture.Recognize();
+                    emptyReason = capture.EmptyReason;
+                    faultedAtRecognition = capture.IsFaulted;
+                }
+                else
+                {
+                    // 快照取不到（引擎未挂上等）：退回旧接口，与原先行为一致。
+                    text = _recognize();
+                    emptyReason = _emptyReason?.Invoke() ?? SpeechEmptyReason.None;
+                }
+            }
+            else
+            {
+                text = _recognize();
+                emptyReason = _emptyReason?.Invoke() ?? SpeechEmptyReason.None;
+            }
         }
         catch (Exception ex)
         {
             AppLogger.Error("语音识别调用失败", ex, "LocalVoiceInput");
-            LastRecognizedText = string.Empty;
+            RecordRecognizedText(session, string.Empty);
             return (
                 new VoiceInputResult(
                     string.Empty,
@@ -252,29 +450,31 @@ public sealed class LocalVoiceInputService
                     false),
                 ElapsedMs(decodeStart, Stopwatch.GetTimestamp()), 0);
         }
+        finally
+        {
+            capture?.Dispose();
+        }
 
         int decodeMs = ElapsedMs(decodeStart, Stopwatch.GetTimestamp());
-        LastRecognizedText = text;
+        RecordRecognizedText(session, text);
 
         if (string.IsNullOrWhiteSpace(text))
         {
-            SpeechEmptyReason reason = _emptyReason?.Invoke() ?? SpeechEmptyReason.None;
-
             // 引擎崩过之后每次都会「很快返回空」，这不叫没听清，叫引擎坏了。
-            if (_recognizerFaulted?.Invoke() == true)
+            if (faultedAtRecognition || _recognizerFaulted?.Invoke() == true)
             {
                 AppLogger.Warn("语音识别结果为空，但引擎已报故障，按引擎出错处理", "LocalVoiceInput");
-                return (new VoiceInputResult(string.Empty, VoiceInputOutcome.RecognizerFailed, false, reason), decodeMs, 0);
+                return (new VoiceInputResult(string.Empty, VoiceInputOutcome.RecognizerFailed, false, emptyReason), decodeMs, 0);
             }
 
             AppLogger.Info("语音识别结果为空，不执行注入", "LocalVoiceInput");
-            return (new VoiceInputResult(string.Empty, VoiceInputOutcome.NoSpeech, false, reason), decodeMs, 0);
+            return (new VoiceInputResult(string.Empty, VoiceInputOutcome.NoSpeech, false, emptyReason), decodeMs, 0);
         }
 
         // 只记长度不记内容：转写文本属于用户口述内容，写进日志就会随「复制诊断」外泄。
-        // 只记长度不记内容：转写文本属于用户口述内容，写进日志就会随「复制诊断」外泄。
         AppLogger.Info($"语音识别完成，共 {text.Length} 字", "LocalVoiceInput");
 
+        var target = session.Target;
         bool inserted;
         long injectStart = Stopwatch.GetTimestamp();
         try
@@ -326,7 +526,4 @@ public sealed class LocalVoiceInputService
             return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, false), decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
         }
     }
-
-    private static int ElapsedMs(long startTicks, long endTicks) =>
-        (int)Math.Round((endTicks - startTicks) * 1000.0 / Stopwatch.Frequency);
 }

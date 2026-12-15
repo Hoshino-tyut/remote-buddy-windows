@@ -18,7 +18,13 @@ namespace RemoteBuddy.App.ViewModels;
 
 public partial class MainViewModel : ObservableObject, IDisposable
 {
-    private record struct ActiveVoiceSession(ulong DeviceAddress, long Token, VoiceTriggerMode TriggerMode, Action? ReleaseAudio);
+    private record struct ActiveVoiceSession(
+        ulong DeviceAddress,
+        long Token,
+        VoiceTriggerMode TriggerMode,
+        Action? ReleaseAudio,
+        VoiceInputSession? InputSession,
+        int HudGeneration);
 
     private readonly ConfigService _configService;
     private readonly IBluetoothManager _bluetoothManager;
@@ -30,11 +36,25 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly object _voiceLifecycleLock = new();
     private ActiveVoiceSession? _activeVoiceSession;
     private long _voiceEventSeq;
+    private long _latestStartToken;
+    private long _lastEndedToken;
     private ulong _liveVoiceAddress;
     private long _liveVoiceToken;
     private ulong _voiceKeyGuardOwnerAddress;
     // 本地语音输入服务。为空时走原有的快捷键注入路径；注入后识别结果直接上屏并回车。
     private LocalVoiceInputService? _localVoiceInput;
+
+    // 语音浮层的会话代次：每开始一次新会话加一。上一句的识别结果晚回来时据此丢弃，
+    // 不会把正在显示的新会话浮层提前收掉。
+    private int _voiceHudGeneration;
+
+    // 排空期间又按了一次语音键：记下来，等上一句收尾回到空闲立刻开始，避免快速连说丢按。
+    private ulong _pendingVoiceStartAddress;
+
+    // 后台识别 / 注入串成先进先出队列：上一句的粘贴与回车没做完前，下一句不会插进去，
+    // 快速连说两句也能按说话顺序上屏。
+    private readonly object _voiceProcessingLock = new();
+    private Task _voiceProcessingTail = Task.CompletedTask;
 
     // 「引擎还没加载完就按了语音键」每次进程只记一次：这是启动窗口的问题，
     // 记多了对诊断没有新信息，只会把日志刷满。
@@ -1578,15 +1598,20 @@ public partial class MainViewModel : ObservableObject, IDisposable
         lock (_voiceLifecycleLock)
         {
             token = ++_voiceEventSeq;
+            _latestStartToken = token;
             _liveVoiceAddress = owner;
             _liveVoiceToken = token;
         }
 
         void Update()
         {
+            bool alreadyEnded;
             lock (_voiceLifecycleLock)
             {
-                if (_liveVoiceToken != token) return;
+                // 极快一按一松时，结束通知可能先被界面线程处理掉。
+                // 只要这确实是最新一次开始，就补建会话并立刻结算，别整段音频白白丢掉。
+                alreadyEnded = _liveVoiceToken != token && _lastEndedToken == token && _latestStartToken == token;
+                if (_liveVoiceToken != token && !alreadyEnded) return;
             }
 
             if (owner != 0)
@@ -1608,13 +1633,16 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 }
             }
 
-            IsVoiceActive = true;
-            MappingVm.IsVoiceActive = true;
-            if (_activeWarningKind == WarningKind.Audio)
+            if (!alreadyEnded)
             {
-                _activeWarningKind = WarningKind.None;
-                WarningBannerMessage = string.Empty;
-                WarningBannerActionText = string.Empty;
+                IsVoiceActive = true;
+                MappingVm.IsVoiceActive = true;
+                if (_activeWarningKind == WarningKind.Audio)
+                {
+                    _activeWarningKind = WarningKind.None;
+                    WarningBannerMessage = string.Empty;
+                    WarningBannerActionText = string.Empty;
+                }
             }
             if (ActiveOnboardingVm is { } onboarding &&
                 (owner != 0 && onboarding.SelectedDevice is { BluetoothAddress: not 0 } selected && selected.BluetoothAddress != owner))
@@ -1632,18 +1660,30 @@ public partial class MainViewModel : ObservableObject, IDisposable
             UpdateVoiceKeyGuard();
 
             var voiceConfig = GetEffectiveVoiceInputConfig();
-            var session = new ActiveVoiceSession(owner, token, voiceConfig.TriggerMode, releaseAudio);
-            _activeVoiceSession = session;
-            AppLogger.Info($"语音会话开始：设备=0x{owner:X12}，触发方式={session.TriggerMode}", "MainViewModel");
-
-            // 本地语音输入：锁定目标窗口并清空识别缓冲。
-            // 识别引擎未就绪时这里什么都不做，音频会被丢弃而不是误送进任何输入工具。
+            // 本地语音输入：在清空共享识别缓冲前锁定目标窗口并开一轮独立会话。
+            // 句柄一路带到结束，上一句的后台识别不会碰下一句的音频与窗口。
+            VoiceInputSession? inputSession = null;
             if (_localVoiceInput is not null)
             {
-                _localVoiceInput.BeginSession(session.TriggerMode);
-                ActiveOnboardingVm?.BeginVoiceTrial();
+                inputSession = _localVoiceInput.BeginSession(voiceConfig.TriggerMode);
+                if (!alreadyEnded) ActiveOnboardingVm?.BeginVoiceTrial();
             }
-            else if (!_voiceEngineMissingLogged)
+            int hudGeneration = Interlocked.Increment(ref _voiceHudGeneration);
+            var session = new ActiveVoiceSession(owner, token, voiceConfig.TriggerMode, releaseAudio, inputSession, hudGeneration);
+            AppLogger.Info($"语音会话开始：设备=0x{owner:X12}，触发方式={session.TriggerMode}", "MainViewModel");
+
+            if (alreadyEnded)
+            {
+                // 界面侧早已收到结束：只把这一小段已录到的音频送去识别，不再点亮界面和浮层。
+                _activeVoiceSession = null;
+                ScheduleVoiceInputCompletion(session, notifyUi: false);
+                return;
+            }
+
+            _activeVoiceSession = session;
+
+            // 识别引擎未就绪时这里什么都不做，音频会被丢弃而不是误送进任何输入工具。
+            if (_localVoiceInput is null && !_voiceEngineMissingLogged)
             {
                 // 引擎还在加载（约 3 秒）时按下语音键，音频会被直接丢掉、界面毫无反应。
                 // 以前这件事没有任何记录，事后根本查不出「按下没反应」发生在第几秒。
@@ -1673,6 +1713,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (address == 0 || _liveVoiceAddress == address || _liveVoiceAddress == 0)
             {
                 endedToken = _liveVoiceToken;
+                if (endedToken != 0) _lastEndedToken = endedToken;
                 _liveVoiceAddress = 0;
                 _liveVoiceToken = 0;
             }
@@ -1700,23 +1741,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 AppLogger.Info($"语音会话结束：设备=0x{session.DeviceAddress:X12}，触发方式={session.TriggerMode}", "MainViewModel");
 
                 // 松手后一次性识别、上屏，并按配置发送回车。
-                // 识别本身要几百毫秒（长句更久），所以放到后台线程跑：
-                // 之前在界面线程上直接识别，松手那一刻整个窗口连同提示框都会僵住。
-                if (_localVoiceInput is { } voiceInput)
-                {
-                    // 先记下松手时刻再派后台：晚一步记，线程池排队的空转就会被算进「排空耗时」。
-                    voiceInput.MarkKeyReleased();
-                    VoiceHudRecognizing?.Invoke();
-                    _ = Task.Run(() =>
-                    {
-                        VoiceInputResult result = voiceInput.EndSession();
-                        System.Windows.Application.Current?.Dispatcher.BeginInvoke(() =>
-                        {
-                            ActiveOnboardingVm?.CompleteVoiceTrial(result.Text);
-                            VoiceHudSessionEnded?.Invoke(result);
-                        });
-                    });
-                }
+                // 识别本身要几百毫秒（长句更久），所以串行排到后台线程：
+                // 之前在界面线程上直接识别，松手那一刻整个窗口连同提示框都会僵住；
+                // 而且上一句没上屏前不能让下一句插队，否则快速连说的文字顺序会乱。
+                ScheduleVoiceInputCompletion(session, notifyUi: true);
+                TryStartPendingVoiceSession();
             }
             else if (_liveVoiceToken == 0)
             {
@@ -1725,6 +1754,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 IsVoiceActive = false;
                 MappingVm.IsVoiceActive = false;
                 CurrentAudioLevel = 0f;
+                TryStartPendingVoiceSession();
             }
         }
 
@@ -1736,6 +1766,88 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             Update();
         }
+    }
+
+    /// <summary>
+    /// 把一轮松手后的识别、上屏、回车排进串行队列。
+    ///
+    /// 上一句的识别与粘贴没做完之前，下一句不会插进去 —— 快速连说两句也能按说话顺序上屏。
+    /// 识别本身要几百毫秒（长句更久），所以整个流程在后台线程排队执行。
+    /// </summary>
+    private void ScheduleVoiceInputCompletion(ActiveVoiceSession session, bool notifyUi)
+    {
+        if (session.InputSession is not { } input || _localVoiceInput is not { } voiceInput)
+            return;
+
+        // 先记下松手时刻（已有则沿用）并立刻取音频快照，
+        // 必须在下一轮 BeginSession 清空共享识别缓冲之前取走。
+        voiceInput.MarkKeyReleased(input);
+        if (notifyUi) VoiceHudRecognizing?.Invoke();
+
+        lock (_voiceProcessingLock)
+        {
+            _voiceProcessingTail = _voiceProcessingTail.ContinueWith(
+                _ => RunVoiceInputCompletion(voiceInput, session, input, notifyUi),
+                CancellationToken.None,
+                TaskContinuationOptions.None,
+                TaskScheduler.Default);
+        }
+    }
+
+    private void RunVoiceInputCompletion(
+        LocalVoiceInputService voiceInput,
+        ActiveVoiceSession session,
+        VoiceInputSession input,
+        bool notifyUi)
+    {
+        VoiceInputResult result;
+        try
+        {
+            result = voiceInput.EndSession(input);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("语音会话结算失败", ex, "MainViewModel");
+            return;
+        }
+
+        if (!notifyUi || System.Windows.Application.Current?.Dispatcher is not { } dispatcher)
+            return;
+
+        dispatcher.BeginInvoke(() =>
+        {
+            // 结果回来前已经开了下一轮会话：这一句属于上一轮浮层，不能盖掉新会话的显示。
+            if (session.HudGeneration != Volatile.Read(ref _voiceHudGeneration)) return;
+            ActiveOnboardingVm?.CompleteVoiceTrial(result.Text);
+            VoiceHudSessionEnded?.Invoke(result);
+        });
+    }
+
+    /// <summary>
+    /// 排空期间又按了语音键：空闲后立刻补发一次开始，避免快速连按丢按。
+    /// </summary>
+    private void TryStartPendingVoiceSession()
+    {
+        ulong pending;
+        lock (_voiceLifecycleLock)
+        {
+            pending = _pendingVoiceStartAddress;
+            if (pending == 0) return;
+        }
+
+        if (_bluetoothManager.SessionState != BluetoothSessionState.Idle)
+        {
+            // 还没真正空闲：等这次收尾的结束通知到了再补发。
+            return;
+        }
+
+        lock (_voiceLifecycleLock)
+        {
+            if (_pendingVoiceStartAddress != pending) return;
+            _pendingVoiceStartAddress = 0;
+        }
+        AppLogger.Info($"排空期间按下的语音键补发开始：设备=0x{pending:X12}", "MainViewModel");
+        _ = _bluetoothManager.StartVoiceSessionAsync(pending);
     }
 
     /// <summary>
@@ -1773,7 +1885,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
             () => SendShortcutClickForTest("Enter"),
             sendEnterAfterInsert,
             () => _bluetoothManager.LastSpeechEmptyReason,
-            recognizerFaulted: () => _bluetoothManager.HasSpeechRecognizerFaulted);
+            recognizerFaulted: () => _bluetoothManager.HasSpeechRecognizerFaulted,
+            captureAudio: () => _bluetoothManager.CaptureSpeechRecognition());
 
         AppLogger.Info($"本地语音输入已启用，识别后{(sendEnterAfterInsert ? "自动发送回车" : "仅上屏")}", "MainViewModel");
 
@@ -2279,9 +2392,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         // 固定一种用法：按一下开始说话，再按一下停。长按松开由蓝牙层的智能切换逻辑收尾。
         if (!isDown) return;
         if (_bluetoothManager.IsStreaming || _bluetoothManager.SessionState == BluetoothSessionState.Opening)
+        {
             _ = _bluetoothManager.StopVoiceSessionAsync(address);
+        }
+        else if (_bluetoothManager.SessionState == BluetoothSessionState.Draining)
+        {
+            // 上一句正在排空，此刻开始会被蓝牙层拒绝：记下来，等收尾一结束立刻补发。
+            lock (_voiceLifecycleLock) _pendingVoiceStartAddress = address;
+            AppLogger.Info($"语音键在排空期间按下，空闲后补发开始：设备=0x{address:X12}", "MainViewModel");
+        }
         else
+        {
             _ = _bluetoothManager.StartVoiceSessionAsync(address);
+        }
     }
 
     private void ExecuteMappedButton(ulong address, RemoteButton button, ConfiguredButtonAction assignment)
@@ -2317,7 +2440,14 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private void ReleaseHeldVoiceShortcut()
     {
         CancelPendingAppFocus();
+        var session = _activeVoiceSession;
         _activeVoiceSession = null;
+        // 被顶掉/断开的那一句直接作废并释放已取走的音频快照：不识别、不上屏。
+        if (session is { InputSession: { } input })
+            _localVoiceInput?.CancelSession(input);
+        lock (_voiceLifecycleLock) _pendingVoiceStartAddress = 0;
+        // 让还在路上的旧结果认不出自己的浮层代次，不会盖掉之后的新会话。
+        Interlocked.Increment(ref _voiceHudGeneration);
         _voiceKeyGuard.EndShortcutHold();
         _voiceKeyGuardOwnerAddress = 0;
         NativeInputSender.ReleaseAllHeldSyntheticKeys();

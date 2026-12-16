@@ -43,6 +43,15 @@ public partial class App : Application
     /// <summary>重建失败后的冷却截止时刻（<see cref="Environment.TickCount64"/>）。</summary>
     private long _recognizerRetryAfterMs;
 
+    /// <summary>是否已经排了「冷却到点再试」的定时唤醒，避免并发失败排出一堆等待。</summary>
+    private int _recognizerRetryScheduled;
+
+    /// <summary>退出时取消排着的重试唤醒。</summary>
+    private readonly CancellationTokenSource _recognizerRetryCts = new();
+
+    /// <summary>重建失败后的冷却时长：30 秒。</summary>
+    internal const long SpeechRecognizerRetryCooldownMs = 30_000;
+
     /// <summary>
     /// 接线语音提示浮层。浮层窗口只创建一次、反复复用，
     /// 且永不抢焦点——抢焦点会让识别结果打进浮层而不是用户正在输入的窗口。
@@ -564,40 +573,91 @@ public partial class App : Application
     {
         if (Interlocked.Exchange(ref _recognizerRebuilding, 1) == 1) return;
 
-        _ = Task.Run(() =>
+        _ = Task.Run(RebuildSpeechRecognizerOnce);
+    }
+
+    private void RebuildSpeechRecognizerOnce()
+    {
+        long retryDelayMs = -1;
+        try
+        {
+            long now = Environment.TickCount64;
+            long retryAfter = Volatile.Read(ref _recognizerRetryAfterMs);
+            if (now < retryAfter)
+            {
+                AppLogger.Warn("识别引擎仍在冷却期，本次不重建", "App");
+                retryDelayMs = DecideSpeechRecognizerRetryDelayMs(false, now, retryAfter);
+                return;
+            }
+
+            AppLogger.Info("识别引擎已崩溃，开始后台重建", "App");
+            var recognizer = TryCreateSpeechRecognizer();
+            if (recognizer is null)
+            {
+                long cooldownUntil = Environment.TickCount64 + SpeechRecognizerRetryCooldownMs;
+                Volatile.Write(ref _recognizerRetryAfterMs, cooldownUntil);
+                AppLogger.Warn("识别引擎重建失败，30 秒后再试", "App");
+                retryDelayMs = DecideSpeechRecognizerRetryDelayMs(false, Environment.TickCount64, cooldownUntil);
+                return;
+            }
+
+            var previous = _bluetoothManager?.AttachSpeechRecognizer(recognizer);
+            DisposeRecognizerInBackground(previous);
+
+            // 换成功就把冷却清零，下一次崩了还能立刻救。
+            Volatile.Write(ref _recognizerRetryAfterMs, 0);
+            retryDelayMs = DecideSpeechRecognizerRetryDelayMs(true, Environment.TickCount64, 0);
+            AppLogger.Info("识别引擎已重建，语音输入恢复", "App");
+        }
+        catch (Exception ex)
+        {
+            long cooldownUntil = Environment.TickCount64 + SpeechRecognizerRetryCooldownMs;
+            Volatile.Write(ref _recognizerRetryAfterMs, cooldownUntil);
+            AppLogger.Error("重建识别引擎失败", ex, "App");
+            retryDelayMs = DecideSpeechRecognizerRetryDelayMs(false, Environment.TickCount64, cooldownUntil);
+        }
+        finally
+        {
+            Volatile.Write(ref _recognizerRebuilding, 0);
+        }
+
+        // 在清掉「正在重建」标记之后再排下一次唤醒，避免到点回调被自己的重入保护挡掉。
+        if (retryDelayMs >= 0) ScheduleSpeechRecognizerRetry(retryDelayMs);
+    }
+
+    /// <summary>
+    /// 重建尝试之后下一次自动重试要等多久（毫秒）；-1 表示不用再排。
+    ///
+    /// 规则：换成功就不用再排；失败或仍在冷却期，等到冷却截止时刻再试。
+    /// 纯函数，单测直接喂数据。
+    /// </summary>
+    internal static long DecideSpeechRecognizerRetryDelayMs(bool rebuilt, long nowMs, long cooldownUntilMs) =>
+        rebuilt ? -1 : Math.Max(0, cooldownUntilMs - nowMs);
+
+    private void ScheduleSpeechRecognizerRetry(long delayMs)
+    {
+        if (Interlocked.Exchange(ref _recognizerRetryScheduled, 1) == 1)
+        {
+            AppLogger.Debug("识别引擎重试已在排队，不重复排", "App");
+            return;
+        }
+
+        _ = Task.Run(async () =>
         {
             try
             {
-                if (Environment.TickCount64 < Volatile.Read(ref _recognizerRetryAfterMs))
-                {
-                    AppLogger.Warn("识别引擎仍在冷却期，本次不重建", "App");
-                    return;
-                }
-
-                AppLogger.Info("识别引擎已崩溃，开始后台重建", "App");
-                var recognizer = TryCreateSpeechRecognizer();
-                if (recognizer is null)
-                {
-                    Volatile.Write(ref _recognizerRetryAfterMs, Environment.TickCount64 + 30_000);
-                    AppLogger.Warn("识别引擎重建失败，30 秒后再试", "App");
-                    return;
-                }
-
-                var previous = _bluetoothManager?.AttachSpeechRecognizer(recognizer);
-                DisposeRecognizerInBackground(previous);
-
-                // 换成功就把冷却清零，下一次崩了还能立刻救。
-                Volatile.Write(ref _recognizerRetryAfterMs, 0);
-                AppLogger.Info("识别引擎已重建，语音输入恢复", "App");
+                await Task.Delay(TimeSpan.FromMilliseconds(delayMs), _recognizerRetryCts.Token).ConfigureAwait(false);
+                Volatile.Write(ref _recognizerRetryScheduled, 0);
+                OnSpeechRecognizerFaulted();
+            }
+            catch (OperationCanceledException)
+            {
+                Volatile.Write(ref _recognizerRetryScheduled, 0);
             }
             catch (Exception ex)
             {
-                Volatile.Write(ref _recognizerRetryAfterMs, Environment.TickCount64 + 30_000);
-                AppLogger.Error("重建识别引擎失败", ex, "App");
-            }
-            finally
-            {
-                Volatile.Write(ref _recognizerRebuilding, 0);
+                Volatile.Write(ref _recognizerRetryScheduled, 0);
+                AppLogger.Error("识别引擎定时重试调度失败", ex, "App");
             }
         });
     }
@@ -883,6 +943,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         AppLogger.Info($"=== Application Exiting (ExitCode: {e.ApplicationExitCode}) ===", "App");
+        _recognizerRetryCts.Cancel();
         _showWindowWait?.Unregister(null);
         _showWindowWait = null;
         _showWindowEvent?.Dispose();

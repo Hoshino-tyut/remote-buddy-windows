@@ -1665,7 +1665,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
             VoiceInputSession? inputSession = null;
             if (_localVoiceInput is not null)
             {
-                inputSession = _localVoiceInput.BeginSession(voiceConfig.TriggerMode);
+                // 极快一按一松时结束通知可能先被处理：这一小段音频还在共享识别缓冲里，
+                // 必须先取快照再清空缓冲，否则先清再取只会拿到空音频。
+                inputSession = alreadyEnded
+                    ? _localVoiceInput.BeginSessionWithReleasedAudio(voiceConfig.TriggerMode)
+                    : _localVoiceInput.BeginSession(voiceConfig.TriggerMode);
                 if (!alreadyEnded) ActiveOnboardingVm?.BeginVoiceTrial();
             }
             int hudGeneration = Interlocked.Increment(ref _voiceHudGeneration);

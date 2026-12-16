@@ -111,6 +111,25 @@ public sealed class VoiceInputSession
         Interlocked.CompareExchange(ref _releaseTicks, Stopwatch.GetTimestamp(), 0);
     }
 
+    /// <summary>
+    /// 接管开轮前就已取走的音频快照（松手通知先到的那一小段），并把松手时刻记为现在。
+    /// 已有快照时不覆盖，多出来的立即释放，避免泄漏。
+    /// </summary>
+    internal void AdoptReleasedCapture(ISpeechRecognition? capture)
+    {
+        lock (_captureLock)
+        {
+            if (_captureClaimed)
+            {
+                capture?.Dispose();
+                return;
+            }
+            _captureClaimed = true;
+            _capture = capture;
+        }
+        MarkReleased();
+    }
+
     /// <summary>只在第一次调用时把当前识别音频取成快照；后续调用返回同一份。</summary>
     internal void CaptureIfNeeded()
     {
@@ -308,6 +327,30 @@ public sealed class LocalVoiceInputService
             AppLogger.Info($"语音会话已锁定目标窗口（进程 {capturedTarget.ProcessId}）", "LocalVoiceInput");
         }
 
+        return session;
+    }
+
+    /// <summary>
+    /// 松手通知先于开始通知被处理时开一轮会话：先把共享缓冲里已录到的音频取成快照，
+    /// 再清空缓冲开新一轮。
+    ///
+    /// 极快一按一松时开始回调晚于结束回调，这一小段音频还留在共享缓冲里；
+    /// 若照普通开始流程先清空再取快照，只会取到空音频，整段白白丢掉。
+    /// </summary>
+    public VoiceInputSession BeginSessionWithReleasedAudio(VoiceTriggerMode triggerMode = VoiceTriggerMode.HoldToTalk)
+    {
+        ISpeechRecognition? preCaptured = null;
+        try
+        {
+            preCaptured = CaptureAudio();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("取走本次语音音频快照失败", ex, "LocalVoiceInput");
+        }
+
+        var session = BeginSession(triggerMode);
+        session.AdoptReleasedCapture(preCaptured);
         return session;
     }
 

@@ -24,7 +24,8 @@ internal sealed record UpdateProbe(
     string? ReleasePage,
     string? Error,
     string? BinaryName = null,
-    long? BinarySize = null);
+    long? BinarySize = null,
+    string? ChecksumsUrl = null);
 
 internal sealed record UpdateCheckResult(
     string CurrentVersion,
@@ -37,7 +38,8 @@ internal sealed record UpdateCheckResult(
     IReadOnlyList<UpdateProbe> Probes,
     string? FailureMessage,
     string? DownloadName = null,
-    long? DownloadBytes = null);
+    long? DownloadBytes = null,
+    string? DownloadChecksumsUrl = null);
 
 /// <summary>
 /// 检测更新：三个镜像同时问，谁先答上来用谁的。
@@ -49,8 +51,6 @@ internal sealed record UpdateCheckResult(
 /// </summary>
 internal static class UpdateChecker
 {
-    private const string UserAgent = "RemoteBuddy/1.0";
-
     private static readonly TimeSpan PerSourceTimeout = TimeSpan.FromSeconds(6);
 
     /// <summary>⚠️ GitCode 的账号段是大写 DIMONVIC，和另外两家不是同一个字符串。</summary>
@@ -72,15 +72,9 @@ internal static class UpdateChecker
     /// </summary>
     internal static async Task<UpdateCheckResult> CheckAsync(string currentVersion, CancellationToken ct)
     {
-        UpdateProbe[] probes;
-        using (var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan })
-        {
-            http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
-            http.DefaultRequestHeaders.Accept.ParseAdd("application/json");
-
-            var tasks = Sources.Select(src => ProbeAsync(http, src, ct)).ToArray();
-            probes = await Task.WhenAll(tasks).ConfigureAwait(false);
-        }
+        HttpClient http = SharedHttpClient.Instance;
+        var tasks = Sources.Select(src => ProbeAsync(http, src, ct)).ToArray();
+        UpdateProbe[] probes = await Task.WhenAll(tasks).ConfigureAwait(false);
 
         return Summarize(currentVersion, probes);
     }
@@ -92,8 +86,10 @@ internal static class UpdateChecker
         timeout.CancelAfter(PerSourceTimeout);
         try
         {
+            using var request = new HttpRequestMessage(HttpMethod.Get, source.ApiUrl);
+            request.Headers.Accept.ParseAdd("application/json");
             using var response = await http
-                .GetAsync(source.ApiUrl, HttpCompletionOption.ResponseContentRead, timeout.Token)
+                .SendAsync(request, HttpCompletionOption.ResponseContentRead, timeout.Token)
                 .ConfigureAwait(false);
             clock.Stop();
 
@@ -111,7 +107,7 @@ internal static class UpdateChecker
 
             return new UpdateProbe(source, true, clock.ElapsedMilliseconds,
                 release.Tag, release.BinaryUrl, release.PageUrl, null,
-                release.BinaryName, release.BinarySize);
+                release.BinaryName, release.BinarySize, release.ChecksumsUrl);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
@@ -140,9 +136,12 @@ internal static class UpdateChecker
             .Where(p => p.Ok && !string.IsNullOrEmpty(p.Tag))
             .OrderBy(p => p.ElapsedMs)
             .ToList();
+        // 优先选同时挂了安装包和校验清单的镜像；都没有清单时仍按最快的那家给下载链接，
+        // 由下载流程发现缺少校验清单后停止自动安装。
         var downloadable = probes
             .Where(p => p.Ok && !string.IsNullOrEmpty(p.BinaryUrl))
-            .OrderBy(p => p.ElapsedMs)
+            .OrderBy(p => string.IsNullOrEmpty(p.ChecksumsUrl) ? 1 : 0)
+            .ThenBy(p => p.ElapsedMs)
             .ToList();
 
         if (answered.Count == 0)
@@ -167,7 +166,8 @@ internal static class UpdateChecker
             probes,
             null,
             download?.BinaryName,
-            download?.BinarySize);
+            download?.BinarySize,
+            download?.ChecksumsUrl);
     }
 }
 
@@ -179,7 +179,8 @@ internal static class ReleaseParser
         string? BinaryUrl,
         string? PageUrl,
         string? BinaryName = null,
-        long? BinarySize = null);
+        long? BinarySize = null,
+        string? ChecksumsUrl = null);
 
     private sealed record BinaryAsset(string Url, string Name, long? Size);
 
@@ -202,8 +203,8 @@ internal static class ReleaseParser
             string? page = root.TryGetProperty("html_url", out var html) ? html.GetString() : null;
             page ??= homeUrl.TrimEnd('/') + "/releases/tag/" + tag;
 
-            var binary = PickBinary(root);
-            return new Release(tag, binary?.Url, page, binary?.Name, binary?.Size);
+            var (binary, checksumsUrl) = PickAssets(root);
+            return new Release(tag, binary?.Url, page, binary?.Name, binary?.Size, checksumsUrl);
         }
         catch (JsonException)
         {
@@ -212,26 +213,36 @@ internal static class ReleaseParser
     }
 
     /// <summary>
-    /// 优先安装包，其次绿色版。GitHub 上两者都有，Gitee 也有，GitCode 只有源码归档。
+    /// 优先安装包，其次绿色版；同时找出同一次发行版里的校验清单附件。
+    /// GitHub 上两者都有，Gitee 也有，GitCode 只有源码归档。
     /// </summary>
-    private static BinaryAsset? PickBinary(JsonElement root)
+    private static (BinaryAsset? Binary, string? ChecksumsUrl) PickAssets(JsonElement root)
     {
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
         {
-            return null;
+            return (null, null);
         }
 
+        BinaryAsset? setup = null;
         BinaryAsset? portable = null;
+        string? checksumsUrl = null;
         foreach (var asset in assets.EnumerateArray())
         {
             if (asset.ValueKind != JsonValueKind.Object) continue;
             if (!asset.TryGetProperty("name", out var nameElement)) continue;
             string? name = nameElement.GetString();
             if (string.IsNullOrEmpty(name)) continue;
-            if (!name.StartsWith(BinaryPrefix, StringComparison.Ordinal)) continue;
             if (!asset.TryGetProperty("browser_download_url", out var urlElement)) continue;
             string? url = urlElement.GetString();
             if (string.IsNullOrEmpty(url)) continue;
+
+            if (string.Equals(name, UpdateChecksum.ManifestFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                checksumsUrl ??= url;
+                continue;
+            }
+
+            if (!name.StartsWith(BinaryPrefix, StringComparison.Ordinal)) continue;
 
             long? size = null;
             if (asset.TryGetProperty("size", out var sizeElement) &&
@@ -244,13 +255,15 @@ internal static class ReleaseParser
 
             if (name.EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase))
             {
-                return new BinaryAsset(url, name, size);
+                setup ??= new BinaryAsset(url, name, size);
             }
-
-            portable ??= new BinaryAsset(url, name, size);
+            else
+            {
+                portable ??= new BinaryAsset(url, name, size);
+            }
         }
 
-        return portable;
+        return (setup ?? portable, checksumsUrl);
     }
 }
 

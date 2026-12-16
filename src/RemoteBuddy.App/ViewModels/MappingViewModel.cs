@@ -791,10 +791,18 @@ public partial class MappingViewModel : ObservableObject
         UrlTestFeedback = ok ? "已经试着打开了。" : failure ?? "这个网址打不开。";
     }
 
-    public void AddCustomApplication(string executablePath, string? applicationUserModelId = null, string? catalogName = null)
+    public bool AddCustomApplication(string executablePath, string? applicationUserModelId = null, string? catalogName = null)
     {
-        if (IsNativeKeyboardLocked || string.IsNullOrWhiteSpace(executablePath) || GetEditingGesture() is not { } gesture) return;
-        string normalizedPath = executablePath.Trim();
+        if (IsNativeKeyboardLocked || GetEditingGesture() is not { } gesture) return false;
+
+        string? pathError = ApplicationPathPolicy.Validate(executablePath, applicationUserModelId);
+        if (pathError != null)
+        {
+            ActionFeedback.ReportFailure("添加自定义应用", pathError);
+            return false;
+        }
+
+        string normalizedPath = Path.GetFullPath(executablePath.Trim());
         var applications = _config.Current.CustomApplications;
         var existing = applicationUserModelId == null ? null : applications.FirstOrDefault(a =>
             string.Equals(a.ApplicationUserModelId, applicationUserModelId, StringComparison.OrdinalIgnoreCase));
@@ -825,6 +833,7 @@ public partial class MappingViewModel : ObservableObject
         }
 
         SelectCustomApplication(profileId);
+        return true;
     }
 
     [RelayCommand]

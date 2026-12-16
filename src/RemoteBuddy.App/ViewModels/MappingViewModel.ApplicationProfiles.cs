@@ -193,13 +193,19 @@ public partial class MappingViewModel
 
     public void AddApplicationMapping(string executablePath, string? packageFamilyName = null)
     {
+        if (SelectedDevice is not { } device) return;
+
         // A packaged app's exe lives under WindowsApps, which a standard user
         // cannot stat; File.Exists would silently reject a perfectly valid
         // selection. Rely on the .exe extension and the catalog/PFN instead.
-        if (SelectedDevice is not { } device ||
-            !string.Equals(Path.GetExtension(executablePath), ".exe", StringComparison.OrdinalIgnoreCase)) return;
+        string? pathError = ApplicationPathPolicy.Validate(executablePath, packageFamilyName);
+        if (pathError != null)
+        {
+            ActionFeedback.ReportFailure("添加应用映射", pathError);
+            return;
+        }
 
-        string path = Path.GetFullPath(executablePath);
+        string path = Path.GetFullPath(executablePath.Trim());
         string? familyName = packageFamilyName ?? InstalledApplicationCatalog.TryGetPackageFamilyName(path);
         AppLogger.Info(
             $"Adding app mapping: exe={path}, pfn={familyName ?? "<none>"}, suppliedPfn={packageFamilyName ?? "<none>"}",

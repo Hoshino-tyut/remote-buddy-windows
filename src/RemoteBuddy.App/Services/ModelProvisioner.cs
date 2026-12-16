@@ -43,13 +43,15 @@ public static class ModelProvisioner
     /// 哈希的来历：本机已安装的模型与从魔搭重新下载的一份逐文件比对一致，
     /// 两条独立路径互相印证后才写进这里。换模型版本时哈希要一起重算。
     /// </summary>
+    // 下面数组里的 64 位十六进制串是模型文件的 SHA-256 完整性白名单，不是密钥。
+    // 静态扫描把哈希误报成硬编码密钥（DS173237），在每行末尾按行忽略，不影响校验逻辑。
     private static readonly (string Name, long Bytes, string Sha256)[] Files =
     [
-        ("encoder-epoch-99-avg-1.int8.onnx", 161_015_713, "7f6aa62056efd8af9da13e0faa81cd3f284d2fb2e3b63de56fd2dfd3450910dc"),
-        ("decoder-epoch-99-avg-1.onnx", 11_309_084, "72f47405d3c1033bebccbef82f90071e7b4ba3e71b9c986f2b74244b25723aed"),
-        ("joiner-epoch-99-avg-1.int8.onnx", 2_581_422, "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"),
-        ("bpe.model", 119_265, "f87a38025a5fdd1e4e9591f6a44bb81295097ce0b80df6f4ab9f44e52c64ca5f"),
-        ("tokens.txt", 58_806, "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"),
+        ("encoder-epoch-99-avg-1.int8.onnx", 161_015_713, "7f6aa62056efd8af9da13e0faa81cd3f284d2fb2e3b63de56fd2dfd3450910dc"), // DevSkim: ignore DS173237
+        ("decoder-epoch-99-avg-1.onnx", 11_309_084, "72f47405d3c1033bebccbef82f90071e7b4ba3e71b9c986f2b74244b25723aed"), // DevSkim: ignore DS173237
+        ("joiner-epoch-99-avg-1.int8.onnx", 2_581_422, "aedb7fa697b2ab43f20499826fff7c997eea7d67db77be97769aeeeb726e63b3"), // DevSkim: ignore DS173237
+        ("bpe.model", 119_265, "f87a38025a5fdd1e4e9591f6a44bb81295097ce0b80df6f4ab9f44e52c64ca5f"), // DevSkim: ignore DS173237
+        ("tokens.txt", 58_806, "b818a60878b9aae978cbb8ad594acbd403d76d1af2e31ef4197c84e2dbdba27c"), // DevSkim: ignore DS173237
     ];
 
     public static string ModelRoot => Path.Combine(AppContext.BaseDirectory, "models");
@@ -114,19 +116,13 @@ public static class ModelProvisioner
         "model-cache");
 
     /// <summary>
-    /// 建下载客户端。
+    /// 下载用的共享客户端。
     ///
     /// ⚠️ User-Agent 必须显式带上：魔搭前面的 Tengine 对没有 UA 的请求直接回 403。
     /// 浏览器和 curl 都自带 UA，所以命令行试得通、换到程序里就 403 —— 这个坑踩过一次，
     /// 报错长这样：Response status code does not indicate success: 403 (Forbidden)。
     /// </summary>
-    internal static HttpClient CreateClient()
-    {
-        var client = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("RemoteBuddy/1.0");
-        client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
-        return client;
-    }
+    internal static HttpClient Client => SharedHttpClient.Instance;
 
     /// <summary>
     /// 下载并把模型装进程序目录。成功返回 null，失败返回一句给用户看的话。
@@ -154,7 +150,7 @@ public static class ModelProvisioner
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var pending = new List<(string Name, string Cached)>(Files.Length);
 
-        using var http = CreateClient();
+        HttpClient http = Client;
 
         foreach ((string name, long bytes, string sha256) in Files)
         {

@@ -15,7 +15,8 @@ namespace RemoteBuddy.App.Services;
 /// </summary>
 internal static class UpdateInstaller
 {
-    private const string UserAgent = "RemoteBuddy/1.0";
+    /// <summary>退出前留两秒，让当前进程来得及释放安装包与程序目录里的文件。</summary>
+    internal static readonly TimeSpan InstallerLaunchDelay = TimeSpan.FromSeconds(2);
 
     /// <summary>
     /// 下载好的安装包放在用户目录，不塞临时目录：临时文件被清理掉也不必重下，
@@ -54,8 +55,7 @@ internal static class UpdateInstaller
         }
 
         string partPath = targetPath + ".part";
-        using var http = new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgent);
+        HttpClient http = SharedHttpClient.Instance;
 
         try
         {
@@ -103,19 +103,13 @@ internal static class UpdateInstaller
     }
 
     /// <summary>
-    /// 挂一条隐藏命令，等两秒后启动安装程序；本程序随即退出，把 exe 占位让出来。
-    /// 用 ping 等而不是 timeout —— timeout 在无控制台的子进程里会因输入重定向直接失败。
+    /// 安排一个前台线程，等两秒后直接用 ShellExecute 启动安装程序；本程序随即退出，
+    /// 把 exe 占位让出来。线程不是后台线程，所以主程序退出后进程会等它把安装程序
+    /// 拉起来再结束；整个流程不再经过 cmd.exe，安装包路径不会被当作命令行文本解析。
     /// </summary>
     internal static void LaunchAndExit(string installerPath)
     {
-        var start = new ProcessStartInfo("cmd.exe")
-        {
-            Arguments = $"/c ping -n 3 127.0.0.1 >nul & start \"\" \"{installerPath}\"",
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        };
-        Process.Start(start)?.Dispose();
+        ScheduleInstallerLaunch(installerPath, InstallerLaunchDelay);
         AppLogger.Info("已安排退出并启动安装程序", "UpdateInstaller");
 
         if (Application.Current is { } app)
@@ -123,5 +117,34 @@ internal static class UpdateInstaller
             if (app.MainWindow is Views.MainWindow mainWindow) mainWindow.IsExplicitExit = true;
             app.Dispatcher.BeginInvoke(() => app.Shutdown());
         }
+    }
+
+    /// <summary>
+    /// 延时后启动安装程序。启动动作抽成参数，测试时传记录用的回调，不真的拉起进程。
+    /// </summary>
+    internal static void ScheduleInstallerLaunch(
+        string installerPath,
+        TimeSpan delay,
+        Action<ProcessStartInfo>? startProcess = null)
+    {
+        startProcess ??= static info => Process.Start(info)?.Dispose();
+        var thread = new Thread(() =>
+        {
+            Thread.Sleep(delay);
+            try
+            {
+                startProcess(new ProcessStartInfo(installerPath) { UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                // 主程序这时已经退出，界面没处提示；只留一行日志，线程结束进程即正常收尾。
+                AppLogger.Warn($"启动安装程序失败：{ex.Message}", "UpdateInstaller");
+            }
+        })
+        {
+            IsBackground = false,
+            Name = "安装程序启动",
+        };
+        thread.Start();
     }
 }

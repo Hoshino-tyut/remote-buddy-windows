@@ -1452,6 +1452,12 @@ public partial class AboutViewModel : ObservableObject
     /// <summary>下载完后拉起安装程序。默认会安排本程序退出，测试里换成只记录路径。</summary>
     private readonly Action<string> _launchInstaller;
 
+    /// <summary>取发行版附带的校验清单文本（SHA256SUMS.txt）。测试里换成假的。</summary>
+    private readonly Func<string, CancellationToken, Task<string>> _downloadChecksums;
+
+    /// <summary>算下载好的安装包的实际 SHA-256。测试里换成假的。</summary>
+    private readonly Func<string, CancellationToken, Task<string>> _hashUpdateFile;
+
     /// <summary>选仓库的弹窗。参数是标题与是不是提问题，返回选中的地址（取消为 null）。</summary>
     private readonly Func<string, bool, string?> _chooseRepository;
 
@@ -1526,6 +1532,7 @@ public partial class AboutViewModel : ObservableObject
     private string? _updateDownloadUrl;
     private string? _updateDownloadName;
     private long? _updateDownloadBytes;
+    private string? _updateChecksumsUrl;
     private string? _updateReleasePage;
 
     public AboutViewModel() : this(null)
@@ -1546,13 +1553,17 @@ public partial class AboutViewModel : ObservableObject
         Func<string, CancellationToken, Task<UpdateCheckResult>>? updateChecker = null,
         Func<string, string, IProgress<int>?, CancellationToken, Task<long>>? downloadUpdateFile = null,
         Action<string>? launchInstaller = null,
-        Func<string, bool, string?>? chooseRepository = null)
+        Func<string, bool, string?>? chooseRepository = null,
+        Func<string, CancellationToken, Task<string>>? downloadChecksums = null,
+        Func<string, CancellationToken, Task<string>>? hashUpdateFile = null)
     {
         _config = config;
         _openUrl = openUrl ?? OpenUrlInShell;
         _updateChecker = updateChecker ?? UpdateChecker.CheckAsync;
         _downloadUpdateFile = downloadUpdateFile ?? UpdateInstaller.DownloadAsync;
         _launchInstaller = launchInstaller ?? UpdateInstaller.LaunchAndExit;
+        _downloadChecksums = downloadChecksums ?? UpdateChecksum.DownloadManifestAsync;
+        _hashUpdateFile = hashUpdateFile ?? ((path, ct) => UpdateChecksum.ComputeFileHashAsync(path, ct));
         _chooseRepository = chooseRepository ?? ChooseRepositoryInDialog;
         _diagnosticSnapshotProvider = diagnosticSnapshotProvider;
         _clipboardWriter = clipboardWriter ?? WriteTextToClipboard;
@@ -1675,6 +1686,7 @@ public partial class AboutViewModel : ObservableObject
             _updateDownloadUrl = result.DownloadUrl;
             _updateDownloadName = result.DownloadName;
             _updateDownloadBytes = result.DownloadBytes;
+            _updateChecksumsUrl = result.DownloadChecksumsUrl;
             _updateReleasePage = result.Probes
                 .Where(p => p.Ok)
                 .OrderBy(p => p.ElapsedMs)
@@ -1739,6 +1751,15 @@ public partial class AboutViewModel : ObservableObject
                 throw new IOException($"安装包大小不对：应为 {_updateDownloadBytes.Value} 字节，实际 {bytes} 字节");
             }
 
+            UpdateStatus = "正在核对安装包完整性…";
+            string? integrityError = await VerifyInstallerAsync(fileName, targetPath).ConfigureAwait(true);
+            if (integrityError is not null)
+            {
+                UpdateStatus = integrityError;
+                AppLogger.Warn($"安装包完整性校验未通过：{integrityError}", "AboutViewModel");
+                return;
+            }
+
             AppLogger.Info($"新版本安装包已下载：{fileName}（{bytes} 字节），准备启动安装", "AboutViewModel");
             UpdateStatus = "下载完成，正在启动安装…";
             try
@@ -1762,11 +1783,62 @@ public partial class AboutViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// 启动安装程序前核对下载好的安装包：先取发行版附带的校验清单，
+    /// 找到同名文件那一行的期望哈希，再算实际文件哈希比对。
+    /// 返回 null 表示核对通过；否则返回给用户看的中文原因（不启动安装）。
+    /// </summary>
+    private async Task<string?> VerifyInstallerAsync(string fileName, string targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(_updateChecksumsUrl))
+            return "发行版没有提供校验清单，已停止启动安装。请到发行页手动下载并核对哈希。";
+
+        string manifest;
+        try
+        {
+            manifest = await _downloadChecksums(_updateChecksumsUrl, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            return $"下载校验清单失败，已停止启动安装：{ex.Message}";
+        }
+
+        string? expected = UpdateChecksum.FindExpectedHash(manifest, fileName);
+        if (expected is null)
+            return "校验清单里没有这个安装包的哈希，已停止启动安装。";
+
+        string actual;
+        try
+        {
+            actual = await _hashUpdateFile(targetPath, CancellationToken.None).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            return $"读取安装包核对哈希失败，已停止启动安装：{ex.Message}";
+        }
+
+        if (string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) return null;
+
+        try
+        {
+            if (File.Exists(targetPath)) File.Delete(targetPath);
+        }
+        catch
+        {
+            // 清理路径：删不掉也不再启动这个文件，下次下载同名会覆盖。
+        }
+        return "安装包校验不通过（SHA-256 与发行版清单不一致），已停止启动安装。请重新下载。";
+    }
+
     /// <summary>是不是带安装器的安装包；只有它下载完能直接唤起安装。</summary>
     internal static bool IsSetupInstaller(string url, string? fileName) =>
         ResolveDownloadFileName(url, fileName).EndsWith("-setup.exe", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>从发行版附件名或下载地址里取文件名，去掉路径部分，防止写到别的目录。</summary>
+    /// <summary>
+    /// 从发行版附件名或下载地址里取文件名：去掉路径部分，并且只允许
+    /// 字母、数字、点、下划线、连字符；出现其他字符（引号、&amp;、|、分号、空格等）
+    /// 或取不到名字时退回固定默认名，防止文件名带出命令参数边界或写到别的目录。
+    /// </summary>
     internal static string ResolveDownloadFileName(string url, string? fileName)
     {
         string? raw = fileName;
@@ -1776,7 +1848,20 @@ public partial class AboutViewModel : ObservableObject
         }
 
         string name = string.IsNullOrWhiteSpace(raw) ? string.Empty : Path.GetFileName(raw.Replace('\\', '/'));
-        return string.IsNullOrWhiteSpace(name) || name is "." or ".." ? "RemoteBuddy-setup.exe" : name;
+        if (string.IsNullOrWhiteSpace(name) || name is "." or ".." || !IsAllowedDownloadFileName(name))
+            return "RemoteBuddy-setup.exe";
+        return name;
+    }
+
+    /// <summary>下载文件名只放行字母、数字、点、下划线、连字符（与现有发布命名兼容）。</summary>
+    internal static bool IsAllowedDownloadFileName(string name)
+    {
+        foreach (char c in name)
+        {
+            if (c is not ((>= 'A' and <= 'Z') or (>= 'a' and <= 'z') or (>= '0' and <= '9') or '.' or '_' or '-'))
+                return false;
+        }
+        return true;
     }
 
     /// <summary>

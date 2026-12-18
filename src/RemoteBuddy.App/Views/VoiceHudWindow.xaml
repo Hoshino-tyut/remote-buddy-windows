@@ -123,7 +123,8 @@
                 </Rectangle>
 
                 <!-- 内容：左侧一颗玻璃珠放状态图标，中间是波形或一句话，右侧是秒数。 -->
-                <StackPanel x:Name="ContentPanel" Orientation="Horizontal" Margin="8,0,20,0" VerticalAlignment="Center">
+                <StackPanel x:Name="ContentPanel" Orientation="Horizontal" Margin="8,0,12,0"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center">
 
                     <Grid Width="36" Height="36">
                         <!-- 状态色的光晕：颜色由代码按状态换。 -->

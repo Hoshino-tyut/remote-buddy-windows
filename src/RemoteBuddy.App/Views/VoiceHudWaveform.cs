@@ -41,7 +41,9 @@ internal static class VoiceHudWaveform
             double envelope = 1.0 - 0.5 * distance * distance;
             double ripple = 0.8 + 0.2 * Math.Sin(phase * 6.0 + i * 1.1);
             double breath = active ? 0.06 + 0.04 * Math.Sin(phase * 2.6 + i * 0.7) : 0.0;
-            double target = Math.Clamp(level * envelope * ripple + breath, 0.0, 1.0);
+
+            // 不再聆听时目标就是零：这一拍传进来的音量不该再把柱子顶起来，只让它们平滑落回一条线。
+            double target = active ? Math.Clamp(level * envelope * ripple + breath, 0.0, 1.0) : 0.0;
 
             // 中心跟得紧、两端慢半拍：一句话听起来像从中间荡开，而不是整排一起跳。
             double rate = active ? 0.6 - 0.28 * distance : 0.42;

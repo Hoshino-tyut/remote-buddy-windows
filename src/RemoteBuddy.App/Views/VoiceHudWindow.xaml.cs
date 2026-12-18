@@ -45,9 +45,11 @@ public partial class VoiceHudWindow : Window
     private const double WaveMinHeight = 2.6;
 
     // ── 胶囊几何 ──
-    // 左右内边距与 XAML 里 ContentPanel 的 Margin 一致。
+    // 左右内边距与 XAML 里 ContentPanel 的 Margin 一致：
+    // 左边 8 让玻璃珠与胶囊的圆头同心，右边 12 给秒数留一点呼吸。
+    // 内容在胶囊里居中，所以宽度过渡的每一帧两边空白都是对称的。
     private const double ContentInsetLeft = 8;
-    private const double ContentInsetRight = 20;
+    private const double ContentInsetRight = 12;
     private const double MaxCapsuleWidth = 560;
 
     // ── 状态色 ──
@@ -422,7 +424,12 @@ public partial class VoiceHudWindow : Window
 
         if (_listening)
         {
-            DurationText.Text = $"{_clock.Elapsed.TotalSeconds:F1}";
+            string text = $"{_clock.Elapsed.TotalSeconds:F1}";
+            bool digitsChanged = text.Length != DurationText.Text.Length;
+            DurationText.Text = text;
+
+            // 秒数多出一位（10 秒、100 秒）时胶囊跟着宽一点，免得数字顶到圆头上。
+            if (digitsChanged) UpdateCapsuleWidth(animate: true);
         }
         else if (IsCalm())
         {

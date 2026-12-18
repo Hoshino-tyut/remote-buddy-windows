@@ -126,11 +126,11 @@ public partial class MainWindow : Window
     /// <summary>页面尺寸变化后延迟重算高度用的定时器，避免一次改动触发十几次布局。</summary>
     private DispatcherTimer? _sizingTimer;
 
-    /// <summary>侧栏列宽，与 XAML 里的 ColumnDefinition 一致。</summary>
-    private const double SidebarWidth = 240;
+    /// <summary>导航栏列宽，与 XAML 里的 ColumnDefinition 一致。</summary>
+    private const double SidebarWidth = 224;
 
     /// <summary>内容区左右边距，与 ContentHost 的 Margin 一致。</summary>
-    private const double ContentHorizontalMargin = 26;
+    private const double ContentHorizontalMargin = 36;
     private CommonPhrasesPage? _commonPhrasesPage;
     private AboutPage? _aboutPage;
     private CommonPhraseOverlayWindow? _commonPhraseOverlayWindow;
@@ -486,7 +486,9 @@ public partial class MainWindow : Window
     {
         if (DataContext is MainViewModel vm)
         {
-            _generalPage = new GeneralPage { DataContext = vm.GeneralVm };
+            // 通用页挂在主视图模型上：首屏的设备名、是否在听、实时音量在主视图模型里，
+            // 偏好设置在 GeneralVm 里，页面按 GeneralVm.XXX 这样取。
+            _generalPage = new GeneralPage { DataContext = vm };
             _environmentPage = new EnvironmentPage { DataContext = vm.EnvironmentVm };
             _devicesPage = new DevicesPage { DataContext = vm.DevicesVm };
             _mappingPage = new MappingPage { DataContext = vm.MappingVm };

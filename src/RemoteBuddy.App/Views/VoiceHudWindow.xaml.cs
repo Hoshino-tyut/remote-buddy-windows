@@ -7,12 +7,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 using RemoteBuddy.App.Resources;
 using RemoteBuddy.App.Services;
-using RemoteBuddy.Core.Bluetooth;
-using RemoteBuddy.Core.Diagnostics;
 
 namespace RemoteBuddy.App.Views;
 
@@ -22,11 +21,13 @@ namespace RemoteBuddy.App.Views;
 /// 按下语音键时在屏幕底部弹出，显示麦克风图标、实时音频波形与已说的秒数，
 /// 让用户确认「程序确实在听」而不是面对一片沉默。
 ///
-/// 三条硬性约束，违反任何一条都会让上屏功能失效：
+/// 四条硬性约束，违反任何一条都会让上屏功能失效或误导用户：
 /// 1. 绝不抢焦点（无激活 + 工具窗口 + 不参与命中测试）——
 ///    一旦抢走焦点，识别结果就会被打进这个浮层而不是用户正在打的字。
 /// 2. 鼠标穿透，点击不会落到它身上。
 /// 3. 所有更新走界面线程，且不阻塞。
+/// 4. 只展示状态：不写剪贴板、不发按键、不显示也不记录口述原文。
+///    文字去了哪里由后端结算后回报，浮层照实说。
 ///
 /// 显示原则只有一条：能用画面表达的，就不写字。
 /// 波形在动 = 正在听；波形压平 = 说完了；秒数收起换上一句话 = 出了问题。
@@ -34,35 +35,71 @@ namespace RemoteBuddy.App.Views;
 /// </summary>
 public partial class VoiceHudWindow : Window
 {
-    private const int BarCount = 12;
+    private const int BarCount = 15;
 
     // ── 波形几何 ──
-    // 细线风格：2px 宽、零圆角、间距 8px。原来 4px 带 2px 圆角，看起来偏「柱子」，
-    // 现在是一排干净的线段，像示波器上的采样。
-    private const double BarWidth = 2;
-    private const double BarPitch = 8;
-    private const double WaveHeight = 26;
-    private const double WaveMinHeight = 2;
+    // 圆头细线：2.6px 宽、间距 6px。中间高两端低，说话时从中间荡开。
+    private const double BarWidth = 2.6;
+    private const double BarPitch = 6;
+    private const double WaveHeight = 24;
+    private const double WaveMinHeight = 2.6;
 
-    // ── 状态色：全部走主题资源键，明暗切换自动跟着变 ──
-    // 波形恒定用电子绿（用户明确要求），状态变化只改图标与文字的颜色。
-    private const string WaveBrushKey = "AudioWaveBrush";
-    private const string WorkingBrushKey = "WarningTextBrush";
-    private const string SuccessBrushKey = "SuccessTextBrush";
-    private const string DangerBrushKey = "DangerTextBrush";
+    // ── 胶囊几何 ──
+    // 左右内边距与 XAML 里 ContentPanel 的 Margin 一致。
+    private const double ContentInsetLeft = 8;
+    private const double ContentInsetRight = 20;
+    private const double MaxCapsuleWidth = 560;
+
+    // ── 状态色 ──
+    // 浮层压在任意桌面内容之上，颜色不跟主题走：烟色玻璃上要的是亮色。
+    private static readonly Color WaveColor = Color.FromRgb(0x5B, 0xE8, 0x96);
+    private static readonly Color WorkingColor = Color.FromRgb(0xFF, 0xC2, 0x4D);
+    private static readonly Color SuccessColor = Color.FromRgb(0x5B, 0xE8, 0x96);
+    private static readonly Color DangerColor = Color.FromRgb(0xFF, 0x8A, 0x80);
+
+    private static readonly Brush BarBrush = new LinearGradientBrush
+    {
+        StartPoint = new Point(0, 0),
+        EndPoint = new Point(0, 1),
+        GradientStops =
+        {
+            new GradientStop(Color.FromRgb(0xA6, 0xFF, 0xCE), 0),
+            new GradientStop(Color.FromRgb(0x3B, 0xE0, 0x8A), 1)
+        }
+    };
+
+    private static readonly Brush BarGlowBrush = new SolidColorBrush(Color.FromRgb(0x3B, 0xE0, 0x8A));
+
+    // ── 动效时长 ──
+    private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(33);
+    private static readonly Duration WidthDuration = new(TimeSpan.FromMilliseconds(220));
+    private static readonly Duration EnterDuration = new(TimeSpan.FromMilliseconds(260));
+    private static readonly Duration FadeInDuration = new(TimeSpan.FromMilliseconds(140));
+    private static readonly Duration ExitDuration = new(TimeSpan.FromMilliseconds(160));
 
     private readonly Rectangle[] _bars = new Rectangle[BarCount];
+    private readonly Rectangle[] _glows = new Rectangle[BarCount];
     private readonly float[] _levels = new float[BarCount];
-    private readonly DispatcherTimer _tick = new();
+    private readonly DispatcherTimer _tick = new(DispatcherPriority.Render);
     private readonly Stopwatch _clock = new();
 
     private double _smoothedLevel;
+    private double _phase;
+
+    /// <summary>是否还在聆听。松手之后波形只回落、不再跟着音量走。</summary>
+    private bool _listening;
 
     /// <summary>
-    /// 会话代次。每开始一次新会话就加一。
+    /// 编号账本：哪一轮在展示、哪些回调已经过期。
+    /// 规则都在 <see cref="VoiceHudOperationTracker"/> 里，这里只保存它的状态。
+    /// </summary>
+    private VoiceHudOperationTracker _tracker = VoiceHudOperationTracker.Empty;
+
+    /// <summary>
+    /// 收起凭据。浮层每换一轮展示就加一。
     ///
     /// 存在的理由：收起浮层是「延迟执行」的。用户连着说两句时，
-    /// 上一句的收起倒计时还没走完，下一句就开始了——若不校验代次，
+    /// 上一句的收起倒计时还没走完，下一句就开始了——若不校验凭据，
     /// 上一句的收起任务会把正在显示的新浮层关掉，
     /// 表现就是「按住说话时浮层莫名消失」，而识别照常完成。
     /// </summary>
@@ -73,28 +110,38 @@ public partial class VoiceHudWindow : Window
         InitializeComponent();
 
         // 波形柱：预先建好，之后只改高度，避免每次重建对象。
-        // 用 SetResourceReference 而不是直接赋刷子 —— 换主题时颜色会就地跟着变。
+        // 每根柱子背后垫一层更宽的淡色柱当柔光 —— 不开模糊效果，
+        // 透明窗口是软件渲染的，带不动一排模糊。
         for (int i = 0; i < BarCount; i++)
         {
+            var glow = new Rectangle
+            {
+                Width = BarWidth + 5,
+                RadiusX = (BarWidth + 5) / 2,
+                RadiusY = (BarWidth + 5) / 2,
+                Fill = BarGlowBrush,
+                Opacity = 0
+            };
             var bar = new Rectangle
             {
                 Width = BarWidth,
-                RadiusX = 0,
-                RadiusY = 0
+                RadiusX = BarWidth / 2,
+                RadiusY = BarWidth / 2,
+                Fill = BarBrush
             };
-            bar.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, WaveBrushKey);
+            _glows[i] = glow;
             _bars[i] = bar;
+            WaveCanvas.Children.Add(glow);
             WaveCanvas.Children.Add(bar);
         }
 
-        FlattenBars();
+        ApplyBars();
+        ApplyTone(VoiceHudTone.Wave);
 
-        _tick.Interval = TimeSpan.FromMilliseconds(50);
+        _tick.Interval = TickInterval;
         _tick.Tick += OnTick;
 
-        // 浮层宽度随内容变 —— 问题提示一出来就会变宽。
-        // 宽度一变，先前按旧宽度算的居中位置就偏了：左边缘不动、右边多出一截。
-        // 尺寸变化后重新摆一次，视觉上才是始终居中。
+        // 窗口尺寸是固定的，胶囊在窗口里自己伸缩；这里只是兜住切屏幕、改缩放之后的重新摆位。
         SizeChanged += OnHudSizeChanged;
     }
 
@@ -102,39 +149,38 @@ public partial class VoiceHudWindow : Window
     {
         if (!IsVisible) return;
 
-        // 推迟到布局落定之后再摆位：此刻 SizeToContent 可能还没把新尺寸
-        // 交给窗口句柄，现在读到的 GetWindowRect 还是旧的。
+        // 推迟到布局落定之后再摆位：此刻读到的 GetWindowRect 可能还是旧的。
         Dispatcher.BeginInvoke(new Action(PositionBottomCenter), DispatcherPriority.Loaded);
     }
 
-    /// <summary>开始一次语音会话：清空波形、复位计时并弹出浮层。</summary>
-    public void BeginSession()
+    /// <summary>开始一次语音会话：清空波形、复位计时并弹出浮层。过期或迟到的开始不处理。</summary>
+    public void BeginSession(long operationId)
     {
-        // 先推进代次：让上一轮遗留的延迟收起任务立刻失效。
+        if (_tracker.OnStarted(operationId, out var next) != VoiceHudEventVerdict.Begin) return;
+        _tracker = next;
+
+        // 先推进凭据：让上一轮遗留的延迟收起任务立刻失效。
         _sessionGeneration++;
 
         Array.Clear(_levels);
         _smoothedLevel = 0;
         _clock.Restart();
+        _listening = true;
 
-        SetGlyph(IconKind.Microphone, WaveBrushKey);
+        ApplyTone(VoiceHudTone.Wave);
+        MicGlyph.Kind = IconKind.Microphone;
 
         // 问题说明一律清掉：新一轮开始，上一轮说过的话不该留着。
         NoteText.Text = string.Empty;
         NoteText.Visibility = Visibility.Collapsed;
         // 上一轮出问题时藏起来的波形，这一轮要重新露出来。
         WaveCanvas.Visibility = Visibility.Visible;
-        DurationText.Visibility = Visibility.Visible;
-        DurationText.Text = "0.0 秒";
+        TimerPanel.Visibility = Visibility.Visible;
+        DurationText.Text = "0.0";
 
-        FlattenBars();
+        ApplyBars();
 
-        if (!IsVisible)
-        {
-            Show();
-            UpdateLayout();
-            PositionBottomCenter();
-        }
+        ShowCapsule(animateWidth: true);
 
         _tick.Start();
     }
@@ -142,10 +188,10 @@ public partial class VoiceHudWindow : Window
     /// <summary>喂入实时音量，驱动波形跳动。</summary>
     public void PushLevel(float level)
     {
-        if (!IsVisible) return;
+        if (!IsVisible || !_listening) return;
 
         // 音量范围很窄，做个放大并限幅，否则柱子几乎不动。
-        double amplified = Math.Clamp(level * 6.0, 0, 1);
+        double amplified = VoiceHudWaveform.Amplify(level);
         _smoothedLevel = _smoothedLevel * 0.55 + amplified * 0.45;
     }
 
@@ -156,89 +202,198 @@ public partial class VoiceHudWindow : Window
     /// 波形压平 + 秒数停住，本身就是「说完了、正在处理」的视觉信号，
     /// 再补一句话只是把卡片撑大、让人多读一个字。
     /// </summary>
-    public void BeginRecognizing()
+    public void BeginRecognizing(long operationId)
     {
+        if (_tracker.OnRecognizing(operationId, out var next) != VoiceHudEventVerdict.Recognize) return;
+        _tracker = next;
         if (!IsVisible) return;
 
-        SetGlyph(IconKind.Clock, WorkingBrushKey);
+        _listening = false;
+        _smoothedLevel = 0;
 
-        _tick.Stop();
-        FlattenBars();
+        ApplyTone(VoiceHudTone.Working);
+        MicGlyph.Kind = IconKind.Clock;
     }
 
     /// <summary>
-    /// 识别结束。只有「出了问题」才说话，成功时一个字都不写。
+    /// 一次语音操作的结算或中止。只有「出了问题」才说话，成功时一个字都不写。
     ///
-    /// 已上屏 → 绿色对勾，秒数留着，随即收起；
-    /// 识别出来但没打进去 → 文字自动留在剪贴板，一句话告诉用户去粘贴；
-    /// 引擎崩了 → 说明是程序自己的毛病、已经在重启，别让用户以为是自己没说清；
-    /// 误触（不到 0.1 秒）→ 什么都不说，安静收起；
-    /// 其余才报「没听清」。
-    /// 绝不在失败时报成功，也绝不把程序故障说成用户的口齿问题。
+    /// 不依赖浮层是否可见：没有开始事件的快速松手失败也要弹出来提示。
+    /// 旧回调一律忽略，绝不改动当前浮层。
     /// </summary>
-    public void EndSession(VoiceInputResult result)
+    public void EndSession(VoiceHudResult result)
     {
-        // 计时器无论浮层是否可见都要停：否则「浮层已被收起」时会留下空转的定时器。
+        var presentation = VoiceHudPresentation.Decide(result);
+        var verdict = _tracker.OnEnded(result.OperationId, presentation.RequiresHud, out var next);
+
+        // 先把新状态存回去再判断结论：静默结果也会推进「已见过的最大编号」并记下已结束，
+        // 漏存的话，同编号的迟到失败会重新弹出来。
+        _tracker = next;
+        if (verdict == VoiceHudEventVerdict.Ignore) return;
+
+        switch (verdict)
+        {
+            case VoiceHudEventVerdict.DismissStale:
+                // 更新的操作已经结算，这一轮不可能还在进行：立刻收起，别让它挂着。
+                _tick.Stop();
+                _listening = false;
+                _sessionGeneration++;
+                if (IsVisible) Hide();
+                return;
+
+            case VoiceHudEventVerdict.SettleUnshown:
+                // 浮层从没为这一轮弹出过：作废上一轮遗留的收起任务，再弹出提示。
+                _sessionGeneration++;
+                ShowNote(presentation);
+                return;
+
+            default:
+                // 秒数从这一刻起停住；定时器只再跑几拍，把波形落成一条线就停。
+                _listening = false;
+                switch (presentation.Disposition)
+                {
+                    case VoiceHudDisposition.Success:
+                        ApplyTone(presentation.Tone);
+                        MicGlyph.Kind = presentation.Glyph;
+
+                        // 成功不写任何文字，秒数照常显示到收起为止 ——
+                        // 用户要的是「说完就没」，多一行「打出来了」只是噪音。
+                        _ = DismissAfterAsync(presentation.DismissAfter, _sessionGeneration);
+                        return;
+
+                    case VoiceHudDisposition.Quiet:
+                        _ = DismissAfterAsync(presentation.DismissAfter, _sessionGeneration);
+                        return;
+
+                    default:
+                        ShowNote(presentation);
+                        return;
+                }
+        }
+    }
+
+    /// <summary>出问题：波形和秒数一起收起，整张胶囊只留一颗玻璃珠 + 一句话。</summary>
+    private void ShowNote(VoiceHudPresentation presentation)
+    {
         _tick.Stop();
-        if (!IsVisible) return;
-
-        // 记住本轮代次，延迟收起时据此判断「还是不是这一轮」。
-        int generation = _sessionGeneration;
-
-        if (result.IsInserted)
-        {
-            SetGlyph(IconKind.Check, SuccessBrushKey);
-
-            // 成功不写任何文字，秒数照常显示到收起为止 ——
-            // 用户要的是「说完就没」，多一行「打出来了」只是噪音。
-            _ = DismissAfterAsync(TimeSpan.FromMilliseconds(400), generation);
-            return;
-        }
-
-        // 不到 0.1 秒的误触：多半是手滑蹭到语音键。既不是没听清，也没什么可重说的，
-        // 弹一句「没听清」只会让人怀疑自己刚才是不是说话了。
-        if (!result.HasText && result.EmptyReason == SpeechEmptyReason.TooShort)
-        {
-            _ = DismissAfterAsync(TimeSpan.FromMilliseconds(200), generation);
-            return;
-        }
-
-        // 出问题：波形和秒数一起收起，整张卡只留一个图标 + 一句话。
+        _listening = false;
         HideWaveAndDuration();
+
+        ApplyTone(presentation.Tone);
+        MicGlyph.Kind = presentation.Glyph;
+        NoteText.Text = presentation.Note;
         NoteText.Visibility = Visibility.Visible;
-        NoteText.SetResourceReference(TextBlock.ForegroundProperty, DangerBrushKey);
 
-        if (result.HasText)
-        {
-            // 文字不能跟着浮层一起消失；图标用「复制」，指向下一步要做的事。
-            CopyToClipboard(result.Text);
-            SetGlyph(IconKind.Copy, DangerBrushKey);
-            NoteText.Text = "没打进去，文字已复制到剪贴板";
-            _ = DismissAfterAsync(TimeSpan.FromMilliseconds(3200), generation);
-            return;
-        }
+        ShowCapsule(animateWidth: true);
 
-        // 引擎自己崩了：这是程序的问题，不是耳朵或嘴的问题。说清「在重启」，
-        // 用户才会等着下一次，而不是对着一句话反复重说。
-        if (result.IsRecognizerFailure)
-        {
-            SetGlyph(IconKind.Refresh, WorkingBrushKey);
-            NoteText.Text = "识别引擎出错，正在自动重启";
-            _ = DismissAfterAsync(TimeSpan.FromMilliseconds(2400), generation);
-            return;
-        }
-
-        // 没听清用「麦克风划掉」：这一句说的是「声音没进来」，图标比感叹号贴切得多。
-        SetGlyph(IconKind.Mute, DangerBrushKey);
-        NoteText.Text = "没听清，再说一次";
-        _ = DismissAfterAsync(TimeSpan.FromMilliseconds(2400), generation);
+        _ = DismissAfterAsync(presentation.DismissAfter, _sessionGeneration);
     }
 
     /// <summary>收起波形与秒数。只在出问题时调用。</summary>
     private void HideWaveAndDuration()
     {
         WaveCanvas.Visibility = Visibility.Collapsed;
-        DurationText.Visibility = Visibility.Collapsed;
+        TimerPanel.Visibility = Visibility.Collapsed;
+    }
+
+    /// <summary>
+    /// 让胶囊出现：窗口没显示就弹出并播放入场，已经显示就只把上一轮的退场动画撤掉。
+    /// </summary>
+    private void ShowCapsule(bool animateWidth)
+    {
+        if (IsVisible)
+        {
+            CancelExit();
+            UpdateCapsuleWidth(animateWidth);
+            return;
+        }
+
+        StopWidthAnimation();
+        HudCard.Width = MeasureCapsuleWidth();
+        HudRoot.BeginAnimation(UIElement.OpacityProperty, null);
+        HudRoot.Opacity = 0;
+        HudScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        HudScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        HudScale.ScaleX = 1;
+        HudScale.ScaleY = 1;
+
+        Show();
+        UpdateLayout();
+        PositionBottomCenter();
+        PlayEnter();
+    }
+
+    private void PlayEnter()
+    {
+        HudRoot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0, 1, FadeInDuration));
+        HudScale.BeginAnimation(
+            ScaleTransform.ScaleXProperty,
+            new DoubleAnimation(0.94, 1, EnterDuration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        HudScale.BeginAnimation(
+            ScaleTransform.ScaleYProperty,
+            new DoubleAnimation(0.94, 1, EnterDuration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+    }
+
+    /// <summary>新一轮开始了：把上一轮还没播完的退场淡出撤掉，画面立刻回到满亮度。</summary>
+    private void CancelExit()
+    {
+        HudRoot.BeginAnimation(UIElement.OpacityProperty, null);
+        HudRoot.Opacity = 1;
+        HudScale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        HudScale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        HudScale.ScaleX = 1;
+        HudScale.ScaleY = 1;
+    }
+
+    /// <summary>胶囊该有多宽：内容想要多宽就多宽，封顶在窗口放得下的范围里。</summary>
+    private double MeasureCapsuleWidth()
+    {
+        ContentPanel.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = ContentPanel.DesiredSize.Width + ContentInsetLeft + ContentInsetRight;
+        return Math.Clamp(Math.Ceiling(width), 0, MaxCapsuleWidth);
+    }
+
+    /// <summary>把胶囊宽度移到目标值；需要时用一小段缓动过渡，而不是瞬间跳变。</summary>
+    private void UpdateCapsuleWidth(bool animate)
+    {
+        double target = MeasureCapsuleWidth();
+        double from = HudCard.ActualWidth > 0 ? HudCard.ActualWidth : target;
+
+        if (!animate || Math.Abs(from - target) < 0.5)
+        {
+            StopWidthAnimation();
+            HudCard.Width = target;
+            return;
+        }
+
+        HudCard.BeginAnimation(
+            FrameworkElement.WidthProperty,
+            new DoubleAnimation(from, target, WidthDuration) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+    }
+
+    private void StopWidthAnimation() =>
+        HudCard.BeginAnimation(FrameworkElement.WidthProperty, null);
+
+    /// <summary>把状态色落到玻璃珠上：图标本身一颗色，珠子外一圈同色的光晕。</summary>
+    private void ApplyTone(VoiceHudTone tone)
+    {
+        Color color = tone switch
+        {
+            VoiceHudTone.Working => WorkingColor,
+            VoiceHudTone.Success => SuccessColor,
+            VoiceHudTone.Danger => DangerColor,
+            _ => WaveColor
+        };
+
+        MicGlyph.Foreground = new SolidColorBrush(color);
+        ToneGlow.Fill = new RadialGradientBrush
+        {
+            GradientStops =
+            {
+                new GradientStop(Color.FromArgb(0x66, color.R, color.G, color.B), 0),
+                new GradientStop(Color.FromArgb(0x00, color.R, color.G, color.B), 1)
+            }
+        };
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -256,69 +411,57 @@ public partial class VoiceHudWindow : Window
 
     private void OnTick(object? sender, EventArgs e)
     {
-        // 波形左移一格，最右边塞入当前音量，形成滚动效果。
-        Array.Copy(_levels, 1, _levels, 0, BarCount - 1);
-        _levels[BarCount - 1] = (float)_smoothedLevel;
+        _phase += TickInterval.TotalSeconds;
+        VoiceHudWaveform.Step(_levels, _smoothedLevel, _phase, _listening);
+        _smoothedLevel *= 0.8;
 
-        const double maxHeight = WaveHeight;
-        const double minHeight = WaveMinHeight;
+        ApplyBars();
+
+        // 说话时高光跟着音量微微提亮，胶囊像是被声音「点亮」了一点。
+        GlassSheen.Opacity = 0.72 + 0.28 * Math.Clamp(_smoothedLevel, 0, 1);
+
+        if (_listening)
+        {
+            DurationText.Text = $"{_clock.Elapsed.TotalSeconds:F1}";
+        }
+        else if (IsCalm())
+        {
+            // 波形已经落成一条线：没有东西要更新了，定时器停掉。
+            _tick.Stop();
+        }
+    }
+
+    /// <summary>把当前电平画到柱子上。柱高、位置、柔光都只在这里改。</summary>
+    private void ApplyBars()
+    {
         for (int i = 0; i < BarCount; i++)
         {
-            double height = minHeight + _levels[i] * (maxHeight - minHeight);
+            double level = _levels[i];
+            double height = VoiceHudWaveform.BarHeight(level, WaveHeight, WaveMinHeight);
+            double top = (WaveHeight - height) / 2;
+            double left = i * BarPitch;
+
             var bar = _bars[i];
             bar.Height = height;
-            Canvas.SetTop(bar, (maxHeight - height) / 2);
-            Canvas.SetLeft(bar, i * BarPitch);
-        }
+            Canvas.SetTop(bar, top);
+            Canvas.SetLeft(bar, left);
 
-        _smoothedLevel *= 0.8;
-        DurationText.Text = $"{_clock.Elapsed.TotalSeconds:F1} 秒";
+            var glow = _glows[i];
+            glow.Height = height + 5;
+            Canvas.SetTop(glow, top - 2.5);
+            Canvas.SetLeft(glow, left - 2.5);
+            glow.Opacity = Math.Clamp(level * 0.55, 0, 0.55);
+        }
     }
 
-    /// <summary>把波形压成一条平线：代表「声音已经结束」，不再需要文字说明。</summary>
-    private void FlattenBars()
+    /// <summary>波形是否已经落回一条线。</summary>
+    private bool IsCalm()
     {
-        Array.Clear(_levels);
-        double top = (WaveHeight - WaveMinHeight) / 2;
         for (int i = 0; i < BarCount; i++)
         {
-            _bars[i].Height = WaveMinHeight;
-            Canvas.SetTop(_bars[i], top);
-            Canvas.SetLeft(_bars[i], i * BarPitch);
+            if (_levels[i] > 0.01f) return false;
         }
-    }
-
-    /// <summary>
-    /// 换状态图标并把颜色指到主题资源键。
-    ///
-    /// 不直接赋 new SolidColorBrush：那样颜色就定死了，用户切到浅色主题时
-    /// 浮层还是深色底上的那套亮色，压在浅银灰上根本看不清。
-    /// SetResourceReference 让颜色跟着资源走，换主题就地变色。
-    /// </summary>
-    private void SetGlyph(IconKind kind, string resourceKey)
-    {
-        MicGlyph.Kind = kind;
-        MicGlyph.SetResourceReference(
-            RemoteBuddy.App.Resources.Icon.ForegroundProperty, resourceKey);
-    }
-
-    /// <summary>
-    /// 把识别出来的文字放进剪贴板，让用户在浮层收起后还能粘贴出来。
-    /// 任何异常都只记日志：剪贴板是别的进程共享的资源，被占用时打不开是常态。
-    /// </summary>
-    private static void CopyToClipboard(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return;
-
-        try
-        {
-            Clipboard.SetText(text);
-            AppLogger.Info($"语音结果已复制到剪贴板，共 {text.Length} 字", "VoiceHud");
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warn($"语音结果复制到剪贴板失败：{ex.Message}", "VoiceHud");
-        }
+        return true;
     }
 
     private async Task DismissAfterAsync(TimeSpan delay, int generation)
@@ -327,8 +470,14 @@ public partial class VoiceHudWindow : Window
         {
             await Task.Delay(delay).ConfigureAwait(true);
 
-            // 等待期间若已开启新会话（代次变了），说明用户连着说下一句，
+            // 等待期间若已换了一轮展示（凭据变了），说明用户连着说下一句，
             // 这次收起属于上一轮，必须作废 —— 否则会把正在显示的新浮层关掉。
+            if (generation != _sessionGeneration || !IsVisible) return;
+
+            HudRoot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(HudRoot.Opacity, 0, ExitDuration));
+            await Task.Delay(ExitDuration.TimeSpan).ConfigureAwait(true);
+
+            // 淡出期间若又换了一轮，新一轮已经把画面拉回来了，这里就不能再关。
             if (generation != _sessionGeneration) return;
 
             if (IsVisible) Hide();
@@ -369,15 +518,15 @@ public partial class VoiceHudWindow : Window
 
         const uint nearestMonitor = 2;
         const uint keepSizeOrderAndFocus = 0x0001 | 0x0004 | 0x0010;
-        const int bottomGap = 80;
+        const int bottomGap = 64;
 
         nint monitor = MonitorFromWindow(window, nearestMonitor);
         var info = new MonitorInformation { Size = Marshal.SizeOf<MonitorInformation>() };
         if (!GetMonitorInfoW(monitor, ref info) || !GetWindowRect(window, out var bounds)) return;
 
         var work = info.WorkArea;
-        // 窗口比卡片多了 26 的外边距（留给投影），左右对称，所以按窗口宽居中，
-        // 卡片本身也就居中了。
+        // 窗口比胶囊多了一圈留白（投影），胶囊在窗口里水平居中，所以按窗口宽居中，
+        // 胶囊本身也就居中了。
         int width = bounds.Right - bounds.Left;
         int height = bounds.Bottom - bounds.Top;
         int x = work.Left + Math.Max(0, (work.Right - work.Left - width) / 2);

@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using RemoteBuddy.Core.Diagnostics;
@@ -12,13 +13,24 @@ public sealed record CommonPhraseTarget(
     nint WindowHandle,
     uint ProcessId,
     nint FocusedControlHandle,
-    string? FocusedElementRuntimeId);
+    string? FocusedElementRuntimeId)
+{
+    internal Task<string?>? PendingEditorId { get; init; }
+}
+
+internal readonly record struct ElementFocus(
+    uint ProcessId, string? RuntimeId, bool IsUnfocusedPane = false, bool IsFocusedEditor = false);
+
+public readonly record struct VoiceDelivery(
+    bool Inserted, VoiceFallbackStatus Fallback = VoiceFallbackStatus.NotNeeded, uint? CopiedSequence = null);
 
 public interface ICommonPhraseInserter
 {
     CommonPhraseTarget? CaptureTarget();
     bool IsTargetActive(CommonPhraseTarget target);
     bool InsertText(string text, CommonPhraseTarget? expectedTarget = null);
+    uint ClipboardSequence { get; }
+    VoiceDelivery InsertVoiceText(string text, CommonPhraseTarget? target, uint initialSequence);
     void RestorePendingClipboard();
 }
 
@@ -37,7 +49,10 @@ internal enum ClipboardRestoreStatus
 
 internal interface IClipboardAccess
 {
-    bool TryWriteTextWithSnapshot(string text, ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease);
+    uint Sequence { get; }
+    bool PrepareForWrite() => true;
+    bool TryWriteTextWithSnapshot(string text, uint expectedSequence,
+        ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease);
     ClipboardRestoreStatus RestoreSnapshotIfUnchanged(ClipboardPasteLease lease, out uint sequence);
 }
 
@@ -64,6 +79,14 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
     private readonly TimeSpan _restoreDelay;
     private readonly object _pasteLock = new();
     private ClipboardPasteLease? _pendingRestore;
+    // 自己的临时写入及其还原都会改变系统序号，下一句不能误判为用户另复制了内容。
+    private sealed record ClipboardRevision(uint SystemSequence, uint OriginalSequence);
+    private volatile ClipboardRevision? _revision;
+
+    private uint OriginalSequence(uint sequence) =>
+        _revision is { } revision && revision.SystemSequence == sequence ? revision.OriginalSequence : sequence;
+
+    public uint ClipboardSequence => OriginalSequence(_clipboard.Sequence);
 
     // 上一次「不是我们自己的」前台窗口。用户点过界面再按语音键时，前台已经是我们自己的窗口，
     // 靠它把文字送回用户原来在用的那个程序。
@@ -122,19 +145,15 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         if (ActivationSettleMilliseconds > 0) Thread.Sleep(ActivationSettleMilliseconds);
 
         var restored = _captureTarget();
-        if (restored is not null)
-        {
-            _lastExternalWindow = restored.WindowHandle;
-            AppLogger.Info($"语音会话开始时前台是本程序窗口，已把上一个窗口叫回前台（进程 {restored.ProcessId}）", "CommonPhraseInserter");
-        }
+        if (restored == null || restored.WindowHandle != _lastExternalWindow) return null;
+        AppLogger.Info($"语音会话开始时前台是本程序窗口，已把上一个窗口叫回前台（进程 {restored.ProcessId}）", "CommonPhraseInserter");
         return restored;
     }
 
     public bool IsTargetActive(CommonPhraseTarget target) => _isTargetActive(target);
 
     /// <summary>
-    /// 目标窗口还在、但前台被别的窗口占着时，把它叫回前台。
-    /// 光判定「不活跃」就放弃，等于把「用户点过我们的界面」判成一次白说。
+    /// 焦点暂时未稳定时再核对一次。只有本程序占着前台时才尝试切回目标窗口。
     /// </summary>
     private bool EnsureTargetForeground(CommonPhraseTarget target)
     {
@@ -144,40 +163,77 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         return IsTargetActive(target);
     }
 
-    public bool InsertText(string text, CommonPhraseTarget? expectedTarget = null)
+    public bool InsertText(string text, CommonPhraseTarget? expectedTarget = null) =>
+        Deliver(text, expectedTarget, null).Inserted;
+
+    public VoiceDelivery InsertVoiceText(string text, CommonPhraseTarget? target, uint initialSequence) =>
+        Deliver(text, target, initialSequence);
+
+    private VoiceDelivery Deliver(string text, CommonPhraseTarget? expectedTarget, uint? voiceSequence)
     {
-        if (string.IsNullOrEmpty(text)) return false;
-        if (expectedTarget != null && !EnsureTargetForeground(expectedTarget)) return false;
+        if (string.IsNullOrEmpty(text)) return default;
+        // 常用语允许直接发往前台。听写未锁到目标时只允许尝试复制。
+        bool canPaste = expectedTarget == null ? voiceSequence == null : EnsureTargetForeground(expectedTarget);
+        if (!canPaste && expectedTarget != null)
+        {
+            string reason = expectedTarget.PendingEditorId is { } pending &&
+                (!pending.IsCompletedSuccessfully || pending.Result == null)
+                ? "起始面板未能确认输入框" : "窗口或输入焦点已变化";
+            AppLogger.Info($"取消粘贴：{reason}", "CommonPhraseInserter");
+            if (voiceSequence == null) return default;
+        }
 
         string normalized = NormalizeClipboardText(text);
+        // 首次取得窗口句柄需要调度到界面线程，而界面上的还原回调也会拿粘贴锁。
+        if (!_clipboard.PrepareForWrite()) return new(false, VoiceFallbackStatus.Failed);
         lock (_pasteLock)
         {
-            bool written = _clipboard.TryWriteTextWithSnapshot(normalized, _pendingRestore, out var lease);
-            if (lease != null) _pendingRestore = lease;
+            uint before = _clipboard.Sequence;
+            uint original = OriginalSequence(before);
+            bool allowFallback = voiceSequence == original;
+            if (!canPaste && !allowFallback)
+                return new(false, VoiceFallbackStatus.SkippedChanged);
+
+            bool written = _clipboard.TryWriteTextWithSnapshot(normalized, before, _pendingRestore, out var lease);
+            if (lease != null)
+            {
+                _pendingRestore = lease;
+                _revision = new(lease.Sequence, original);
+            }
             if (!written || lease == null)
             {
                 if (lease != null) RestoreClipboard(lease, MaxRestoreRetries);
                 AppLogger.Warn("Common phrase insertion aborted: failed to write text to clipboard", "CommonPhraseInserter");
-                return false;
+                return new(false, _clipboard.Sequence == before
+                    ? VoiceFallbackStatus.Failed : VoiceFallbackStatus.SkippedChanged);
             }
 
-            if (expectedTarget != null && !EnsureTargetForeground(expectedTarget))
+            bool pasted = false;
+            try
             {
-                RestoreClipboard(lease, MaxRestoreRetries);
-                AppLogger.Info("Common phrase insertion cancelled: foreground target changed before paste", "CommonPhraseInserter");
-                return false;
+                pasted = canPaste && (expectedTarget == null || EnsureTargetForeground(expectedTarget)) &&
+                    _clipboard.Sequence == lease.Sequence && _sendPasteShortcut();
             }
-
-            bool pasted = _sendPasteShortcut();
-            if (!pasted)
+            catch (Exception ex)
             {
-                RestoreClipboard(lease, MaxRestoreRetries);
-                AppLogger.Warn("Common phrase insertion aborted: Ctrl+V dispatch failed", "CommonPhraseInserter");
-                return false;
+                AppLogger.Warn($"粘贴时出错：{ex.GetType().Name}", "CommonPhraseInserter");
             }
 
-            ScheduleRestore(lease, _restoreDelay, MaxRestoreRetries);
-            return true;
+            if (pasted)
+            {
+                ScheduleRestore(lease, _restoreDelay, MaxRestoreRetries);
+                return new(true);
+            }
+
+            // 目标已变化或快捷键发送失败。沿用已经写好的文本，取消还原，绝不再发一次按键。
+            if (allowFallback && _clipboard.Sequence == lease.Sequence)
+            {
+                _pendingRestore = null;
+                _revision = null;
+                return new(false, VoiceFallbackStatus.Copied, lease.Sequence);
+            }
+            RestoreClipboard(lease, MaxRestoreRetries);
+            return new(false, VoiceFallbackStatus.SkippedChanged);
         }
     }
 
@@ -205,6 +261,9 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         if (!ReferenceEquals(_pendingRestore, lease)) return;
 
         var status = _clipboard.RestoreSnapshotIfUnchanged(lease, out uint sequence);
+        // 部分格式还原后重试时，新的序号同样属于这次临时粘贴。
+        if (status != ClipboardRestoreStatus.Replaced)
+            _revision = new(sequence, OriginalSequence(lease.Sequence));
         if (status != ClipboardRestoreStatus.Retry)
         {
             _pendingRestore = null;
@@ -247,22 +306,71 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
             focusHwnd = info.hwndFocus;
         }
 
-        (bool available, string? runtimeId) = TryGetFocusedElementRuntimeId(pid);
-        return new CommonPhraseTarget(
-            WindowHandle: hwnd,
-            ProcessId: pid,
-            FocusedControlHandle: focusHwnd,
-            FocusedElementRuntimeId: available && !string.IsNullOrEmpty(runtimeId) ? runtimeId : null);
+        return CaptureFocus(new CommonPhraseTarget(hwnd, pid, focusHwnd, null),
+            () => ReadElementFocus(inspectControl: true), IsNativeTargetActive);
+    }
+
+    internal static CommonPhraseTarget? CaptureFocus(CommonPhraseTarget target,
+        Func<ElementFocus> readFocus, Func<CommonPhraseTarget, bool> isNativeActive)
+    {
+        var first = readFocus();
+        if (!isNativeActive(target) || (first.ProcessId != 0 && first.ProcessId != target.ProcessId))
+            return null;
+        if (first.RuntimeId == null) return target.FocusedControlHandle != 0 ? target : null;
+        target = target with { FocusedElementRuntimeId = first.RuntimeId };
+        if (!first.IsUnfocusedPane || target.FocusedControlHandle == 0) return target;
+
+        // UIA 首次唤醒渲染器时可能只返回没有键盘焦点的外层面板。
+        // 在按下时立即补读，不阻塞录音界面，也不等到松手才重新选输入框。
+        long start = Stopwatch.GetTimestamp();
+        return target with { PendingEditorId = Task.Run(ResolveEditorAsync) };
+
+        async Task<string?> ResolveEditorAsync()
+        {
+            var budget = TimeSpan.FromMilliseconds(150);
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(20).ConfigureAwait(false);
+                if (Stopwatch.GetElapsedTime(start) >= budget || !isNativeActive(target)) return null;
+                var next = readFocus();
+                if (Stopwatch.GetElapsedTime(start) >= budget || !isNativeActive(target)) return null;
+                if (next.ProcessId != 0 && next.ProcessId != target.ProcessId) return null;
+                // 面板被替换时 UIA 树可能短暂无节点。只在原生焦点没变的时间窗内继续等。
+                if (next.RuntimeId == null) continue;
+                if (next.IsFocusedEditor) return next.RuntimeId;
+                if (!next.IsUnfocusedPane || next.RuntimeId != first.RuntimeId) return null;
+            }
+            return null;
+        }
     }
 
     private static bool ActivateWindow(nint hwnd)
     {
         if (hwnd == 0 || !IsWindow(hwnd)) return false;
-        if (GetForegroundWindow() == hwnd) return true;
+        nint foreground = GetForegroundWindow();
+        if (foreground == hwnd) return true;
+        // 只从本程序收回焦点，不能抢回用户已主动切走的窗口。
+        if (GetWindowThreadProcessId(foreground, out uint pid) == 0 || pid != Environment.ProcessId)
+            return false;
         return SetForegroundWindow(hwnd);
     }
 
     private static bool IsTargetActiveImpl(CommonPhraseTarget target)
+    {
+        if (!IsNativeTargetActive(target)) return false;
+        if (target.FocusedElementRuntimeId == null) return true;
+        return MatchesFocus(target, ReadElementFocus()) && IsNativeTargetActive(target);
+    }
+
+    internal static bool MatchesFocus(CommonPhraseTarget target, ElementFocus current)
+    {
+        if (current.ProcessId != target.ProcessId || current.RuntimeId == null) return false;
+        if (target.PendingEditorId is { } pending)
+            return pending.IsCompletedSuccessfully && pending.Result == current.RuntimeId;
+        return current.RuntimeId == target.FocusedElementRuntimeId;
+    }
+
+    private static bool IsNativeTargetActive(CommonPhraseTarget target)
     {
         nint currentHwnd = GetForegroundWindow();
         if (currentHwnd == 0 || currentHwnd != target.WindowHandle) return false;
@@ -276,16 +384,7 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         if (target.FocusedControlHandle != 0)
         {
             var info = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
-            if (GetGUIThreadInfo(threadId, ref info) && info.hwndFocus != target.FocusedControlHandle)
-            {
-                return false;
-            }
-        }
-
-        if (!string.IsNullOrEmpty(target.FocusedElementRuntimeId))
-        {
-            (bool available, string? runtimeId) = TryGetFocusedElementRuntimeId(currentPid);
-            if (available && !string.Equals(runtimeId, target.FocusedElementRuntimeId, StringComparison.Ordinal))
+            if (!GetGUIThreadInfo(threadId, ref info) || info.hwndFocus != target.FocusedControlHandle)
             {
                 return false;
             }
@@ -294,29 +393,31 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         return true;
     }
 
-    private static (bool Available, string? RuntimeId) TryGetFocusedElementRuntimeId(uint expectedProcessId)
+    private static ElementFocus ReadElementFocus(bool inspectControl = false)
     {
+        ElementFocus result = default;
         try
         {
             var focused = AutomationElement.FocusedElement;
-            if (focused == null) return (false, null);
-
-            if ((uint)focused.Current.ProcessId != expectedProcessId)
-            {
-                return (true, string.Empty);
-            }
-
+            if (focused == null) return default;
+            uint pid = (uint)focused.Current.ProcessId;
             int[]? runtimeId = focused.GetRuntimeId();
-            if (runtimeId == null || runtimeId.Length == 0)
-            {
-                return (false, null);
-            }
+            result = new ElementFocus(pid, runtimeId is { Length: > 0 } ? string.Join('.', runtimeId) : null);
+            if (!inspectControl) return result;
 
-            return (true, string.Join('.', runtimeId));
+            var item = focused.Current;
+            var type = item.ControlType;
+            if (type == ControlType.Pane)
+                return result with { IsUnfocusedPane = !item.HasKeyboardFocus };
+            if (type == ControlType.Edit || type == ControlType.Document || type == ControlType.ComboBox)
+                return result with { IsFocusedEditor = item.HasKeyboardFocus && !item.IsPassword };
+            return result;
         }
-        catch (Exception ex) when (ex is ElementNotAvailableException or COMException or InvalidOperationException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is ElementNotAvailableException or COMException or
+            InvalidOperationException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            return (false, null);
+            // 读取可选控件属性失败时仍然保留已取得的标识，不能退化为只比较窗口。
+            return result;
         }
     }
 
@@ -398,12 +499,17 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
         _resolveOwnerHwnd = resolveOwnerHwnd;
     }
 
-    public bool TryWriteTextWithSnapshot(string text, ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease)
+    public uint Sequence => GetClipboardSequenceNumber();
+
+    public bool PrepareForWrite() => GetValidOwnerHwnd() != 0;
+
+    public bool TryWriteTextWithSnapshot(string text, uint expectedSequence,
+        ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease)
     {
         lease = null;
 
-        nint ownerHwnd = GetValidOwnerHwnd();
-        if (ownerHwnd == 0)
+        nint ownerHwnd = Volatile.Read(ref _cachedOwnerHwnd);
+        if (ownerHwnd == 0 || !IsWindow(ownerHwnd))
         {
             AppLogger.Warn("Clipboard write aborted: no valid application owner window handle", "CommonPhraseInserter");
             return false;
@@ -416,6 +522,8 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
         }
         try
         {
+            // 等待其他进程释放剪贴板期间可能已被用户改写，必须在打开之后再比较。
+            if (GetClipboardSequenceNumber() != expectedSequence) return false;
             ClipboardSnapshot? snapshot;
             if (previousLease != null && previousLease.Sequence == GetClipboardSequenceNumber())
             {
@@ -428,6 +536,7 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
                 return false;
             }
 
+            if (GetClipboardSequenceNumber() != expectedSequence) return false;
             if (!EmptyClipboard())
             {
                 AppLogger.Warn("剪贴板写入中止：清空剪贴板失败", "CommonPhraseInserter");
@@ -443,14 +552,25 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
                 return false;
             }
 
-            SetExclusionMetadata();
+            if (!SetExclusionMetadata())
+                AppLogger.Warn("未能写入全部剪贴板历史及同步排除标记", "CommonPhraseInserter");
             lease = new ClipboardPasteLease(snapshot, GetClipboardSequenceNumber());
             return true;
         }
         finally
         {
             CloseClipboard();
+            if (lease != null)
+                lease = lease with { Sequence = SequenceAfterClose(ownerHwnd, lease.Sequence) };
         }
+    }
+
+    // Windows 在关闭剪贴板时可能补齐派生格式并再次递增序号。只认自己窗口仍持有的那次写入；
+    // 若其他程序已抢先复制，保留旧序号，让后续校验拒绝粘贴和还原。
+    private static uint SequenceAfterClose(nint owner, uint beforeClose)
+    {
+        uint afterClose = GetClipboardSequenceNumber();
+        return GetClipboardOwner() == owner ? afterClose : beforeClose;
     }
 
     public ClipboardRestoreStatus RestoreSnapshotIfUnchanged(ClipboardPasteLease lease, out uint sequence)
@@ -463,21 +583,25 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
         nint ownerHwnd = Volatile.Read(ref _cachedOwnerHwnd);
         if (ownerHwnd == 0 || !IsWindow(ownerHwnd) || !TryOpenClipboardWithRetry(ownerHwnd))
             return ClipboardRestoreStatus.Retry;
+        bool cleared = false;
         try
         {
             if (GetClipboardSequenceNumber() != sequence) return ClipboardRestoreStatus.Replaced;
             if (!EmptyClipboard()) return ClipboardRestoreStatus.Retry;
+            cleared = true;
 
             if (lease.OriginalSnapshot is { Entries.Count: > 0 } snapshot && !TryRestoreEntriesLocked(snapshot))
             {
                 sequence = GetClipboardSequenceNumber();
                 return ClipboardRestoreStatus.Retry;
             }
+            sequence = GetClipboardSequenceNumber();
             return ClipboardRestoreStatus.Restored;
         }
         finally
         {
             CloseClipboard();
+            if (cleared) sequence = SequenceAfterClose(ownerHwnd, sequence);
         }
     }
 
@@ -692,39 +816,16 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
         return true;
     }
 
-    private static void SetExclusionMetadata()
+    private static bool SetExclusionMetadata()
     {
-        TrySetDwordFormat(ExcludeMonitorFormat, 1);
-        TrySetDwordFormat(ClipboardHistoryFormat, 0);
-        TrySetDwordFormat(CloudClipboardFormat, 0);
-    }
+        static bool SetFlag(uint format, int value) =>
+            format != 0 && TrySetClipboardBytes(format, BitConverter.GetBytes(value)) &&
+            IsClipboardFormatAvailable(format);
 
-    private static void TrySetDwordFormat(uint format, int value)
-    {
-        if (format == 0) return;
-        IntPtr hGlobal = GlobalAlloc(GMEM_MOVEABLE, (UIntPtr)sizeof(int));
-        if (hGlobal == IntPtr.Zero) return;
-
-        IntPtr ptr = GlobalLock(hGlobal);
-        if (ptr == IntPtr.Zero)
-        {
-            GlobalFree(hGlobal);
-            return;
-        }
-
-        try
-        {
-            Marshal.WriteInt32(ptr, value);
-        }
-        finally
-        {
-            GlobalUnlock(hGlobal);
-        }
-
-        if (SetClipboardData(format, hGlobal) == IntPtr.Zero)
-        {
-            GlobalFree(hGlobal);
-        }
+        // 三项独立尝试，任一失败不能短路掉后续保护。
+        return SetFlag(ExcludeMonitorFormat, 1) &
+               SetFlag(ClipboardHistoryFormat, 0) &
+               SetFlag(CloudClipboardFormat, 0);
     }
 
     [DllImport("user32.dll")]
@@ -753,6 +854,9 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
 
     [DllImport("user32.dll")]
     private static extern uint GetClipboardSequenceNumber();
+
+    [DllImport("user32.dll")]
+    private static extern nint GetClipboardOwner();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern uint RegisterClipboardFormatW(string lpszFormat);

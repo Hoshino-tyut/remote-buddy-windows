@@ -62,9 +62,11 @@ public partial class App : Application
 
         _voiceHud = new VoiceHudWindow();
 
-        _mainViewModel.VoiceHudSessionStarted += () => _voiceHud.BeginSession();
+        // 开始、识别中、结束三个事件都带操作编号：浮层据此忽略过期回调，
+        // 旧回调不会改动当前浮层。浮层只展示状态，不写剪贴板、不发按键。
+        _mainViewModel.VoiceHudSessionStarted += operationId => _voiceHud.BeginSession(operationId);
         _mainViewModel.VoiceHudLevelChanged += level => _voiceHud.PushLevel(level);
-        _mainViewModel.VoiceHudRecognizing += () => _voiceHud.BeginRecognizing();
+        _mainViewModel.VoiceHudRecognizing += operationId => _voiceHud.BeginRecognizing(operationId);
         _mainViewModel.VoiceHudSessionEnded += result => _voiceHud.EndSession(result);
     }
 

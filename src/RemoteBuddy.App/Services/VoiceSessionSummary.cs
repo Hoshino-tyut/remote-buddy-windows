@@ -44,7 +44,7 @@ public static class VoiceSessionSummary
 
     private static string DescribeOutcome(VoiceInputOutcome outcome, SpeechEmptyReason emptyReason) => outcome switch
     {
-        VoiceInputOutcome.Inserted => "已上屏",
+        VoiceInputOutcome.Inserted => "已发粘贴指令",
         VoiceInputOutcome.InsertFailed => "注入失败",
 
         // 引擎崩了要跟「没听清」分开记，否则日志里永远看不出这台机器在崩。

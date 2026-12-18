@@ -4,70 +4,177 @@
         xmlns:resources="clr-namespace:RemoteBuddy.App.Resources"
         WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
         ShowActivated="False" ShowInTaskbar="False" Focusable="False"
-        Topmost="True" SizeToContent="WidthAndHeight"
+        Topmost="True" Width="620" Height="112"
         FontFamily="Alibaba PuHuiTi 3.0, Microsoft YaHei UI, Segoe UI"
         TextOptions.TextFormattingMode="Ideal">
 
     <!--
-        语音输入提示浮层。
+        语音输入提示浮层：液态玻璃胶囊。
 
         三条硬约束（违反任何一条都会让上屏功能失效）：
         1. 绝不抢焦点：ShowActivated=False + NOACTIVATE 窗口样式。
         2. 鼠标穿透：IsHitTestVisible=False + TRANSPARENT 样式。
         3. 窗口只创建一次反复复用。
 
-        视觉：银灰浮层，圆角与描边跟窗口里的卡片保持同一套（圆角 10、1px 细边），
-        波形是电子绿的细直线段。颜色全部走主题资源键，明暗切换时自动跟着变。
+        材质：窗口固定大小，胶囊居中摆在窗口底部，宽度由代码按内容伸缩，
+        所以「出问题换一句话」时胶囊是平滑变宽的，窗口本身不抖。
+        玻璃体是一叠自裁剪的圆角矩形：上浅下深的半透明体、一层极淡的青紫色泽、
+        上半部高光、底边内发光、亮边与内侧带色泽的细边。全部是 WPF 原生渐变，
+        不读屏、不做背景模糊。
+
+        浮层压在任意桌面内容之上，底色深浅不由主题决定 —— 这里用的是固定的
+        烟色玻璃加亮色内容，浅色桌面和深色桌面上图标、秒数、失败文案都看得清。
 
         内容只有一行：图标 + 波形 + 秒数。出问题时秒数让位给一句话，
         别的一概不显示 —— 浮层是给眼睛扫一眼的，不是给人读说明书的。
     -->
 
-    <!-- ⚠️ 外面这层 26 的留白不是装饰。
-         窗口是 AllowsTransparency 的，投影靠 DropShadowEffect 画；效果的外扩范围
-         超出窗口矩形就会被裁掉，而且被裁的那一圈会露出投影位图的方形边界 ——
-         就是「圆角卡片外头能看到一层方形底图」那个 bug。
-         留够 26（模糊半径 18 + 下移 2，两侧都够），投影才完整落在窗口内部。 -->
-    <Grid Margin="26">
+    <Grid x:Name="HudRoot" IsHitTestVisible="False">
+        <!-- 胶囊：高度固定 52，两端完全圆润。宽度由代码设置与补间。 -->
+        <Border x:Name="HudCard" Width="230" Height="52" CornerRadius="26"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,32"
+                RenderTransformOrigin="0.5,1">
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="HudScale" ScaleX="1" ScaleY="1"/>
+            </Border.RenderTransform>
 
-        <!-- 整体不参与命中测试：鼠标点不到它，焦点永远留在用户正在打字的地方 -->
-        <Border x:Name="HudCard" IsHitTestVisible="False"
-                Background="{DynamicResource HudBackgroundBrush}"
-                BorderBrush="{DynamicResource HudBorderBrush}"
-                BorderThickness="1"
-                CornerRadius="10" Padding="16,12">
-            <Border.Effect>
-                <!-- 淡淡一层投影，够把它从桌面内容里托起来就行 -->
-                <DropShadowEffect Color="#000000" BlurRadius="18" ShadowDepth="2" Opacity="0.22"/>
-            </Border.Effect>
+            <Grid>
+                <!-- ① 投影：只画在胶囊外圈的一圈暗环，模糊后向外散开。
+                     不用 DropShadowEffect —— 那个会把阴影也铺到半透明的玻璃体下面，
+                     桌面内容就透不出来了。 -->
+                <Rectangle RadiusX="31" RadiusY="31" Margin="-5,-3,-5,-7"
+                           Stroke="#050B18" StrokeThickness="14" Opacity="0.55">
+                    <Rectangle.Effect>
+                        <BlurEffect Radius="12"/>
+                    </Rectangle.Effect>
+                </Rectangle>
 
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <!-- ② 玻璃体：上浅下深，越往下越厚。 -->
+                <Rectangle RadiusX="26" RadiusY="26">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#A32E3542" Offset="0"/>
+                            <GradientStop Color="#C8232832" Offset="0.5"/>
+                            <GradientStop Color="#DB15181F" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
 
-                <!-- 状态图标：聆听是麦克风、识别是时钟、成功是对勾、出问题是警示。
-                     四种状态共用同一块画布，尺寸和位置不变，切换时不会跳。 -->
-                <resources:Icon x:Name="MicGlyph" Kind="Microphone" Size="17"
-                                VerticalAlignment="Center" Margin="0,0,12,0"
-                                Foreground="{DynamicResource AudioWaveBrush}"/>
+                <!-- ③ 色泽：左上偏青、右下偏紫的一层极淡的色散。 -->
+                <Rectangle RadiusX="26" RadiusY="26">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#2E7FD8FF" Offset="0"/>
+                            <GradientStop Color="#007FD8FF" Offset="0.5"/>
+                            <GradientStop Color="#2EB69CFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
 
-                <!-- 音频波形：12 根电子绿细线段，高度由实时音量驱动 -->
-                <Canvas x:Name="WaveCanvas" Width="84" Height="26"
-                        VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <!-- ④ 高光：上半部一道柔光，说话时随音量微微提亮。 -->
+                <Rectangle x:Name="GlassSheen" RadiusX="26" RadiusY="26" Opacity="0.72">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#38FFFFFF" Offset="0"/>
+                            <GradientStop Color="#0AFFFFFF" Offset="0.45"/>
+                            <GradientStop Color="#00FFFFFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+                <Rectangle RadiusX="26" RadiusY="26">
+                    <Rectangle.Fill>
+                        <RadialGradientBrush GradientOrigin="0.24,0" Center="0.24,0" RadiusX="0.5" RadiusY="1.1">
+                            <GradientStop Color="#50FFFFFF" Offset="0"/>
+                            <GradientStop Color="#00FFFFFF" Offset="1"/>
+                        </RadialGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
 
-                <!-- 秒数 与 一句话说明 共用这一格：
-                     聆听时只有秒数；出问题时秒数收起、换成一句话。
-                     两者永不并存，卡片不会因为多一行而突然变高。 -->
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="DurationText" Text="0.0 秒"
-                               FontSize="14" FontWeight="Medium"
-                               Foreground="{DynamicResource PrimaryTextBrush}"
-                               TextOptions.TextFormattingMode="Ideal"
-                               VerticalAlignment="Center"/>
-                    <TextBlock x:Name="NoteText" Text="" Visibility="Collapsed"
-                               FontSize="13" FontWeight="Medium"
-                               Foreground="{DynamicResource PrimaryTextBrush}"
-                               VerticalAlignment="Center"/>
+                <!-- ⑤ 厚度：贴近底边的一圈内发光，像光在玻璃底部积了一层。 -->
+                <Rectangle RadiusX="23" RadiusY="23" Margin="3">
+                    <Rectangle.Fill>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                            <GradientStop Color="#009FB8FF" Offset="0.6"/>
+                            <GradientStop Color="#2E9FB8FF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Fill>
+                </Rectangle>
+
+                <!-- ⑥ 折射边缘：外圈亮边左上最亮，右下回一点光。 -->
+                <Rectangle RadiusX="25.5" RadiusY="25.5" StrokeThickness="1">
+                    <Rectangle.Stroke>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                            <GradientStop Color="#E6FFFFFF" Offset="0"/>
+                            <GradientStop Color="#3DFFFFFF" Offset="0.5"/>
+                            <GradientStop Color="#8AFFFFFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Stroke>
+                </Rectangle>
+
+                <!-- ⑦ 内侧一圈带色泽的细边。 -->
+                <Rectangle RadiusX="24.5" RadiusY="24.5" Margin="1.5" StrokeThickness="1">
+                    <Rectangle.Stroke>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#557FD8FF" Offset="0"/>
+                            <GradientStop Color="#007FD8FF" Offset="0.5"/>
+                            <GradientStop Color="#55B69CFF" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Rectangle.Stroke>
+                </Rectangle>
+
+                <!-- 内容：左侧一颗玻璃珠放状态图标，中间是波形或一句话，右侧是秒数。 -->
+                <StackPanel x:Name="ContentPanel" Orientation="Horizontal" Margin="8,0,20,0" VerticalAlignment="Center">
+
+                    <Grid Width="36" Height="36">
+                        <!-- 状态色的光晕：颜色由代码按状态换。 -->
+                        <Ellipse x:Name="ToneGlow" Margin="-9"/>
+                        <Ellipse>
+                            <Ellipse.Fill>
+                                <RadialGradientBrush GradientOrigin="0.3,0.2" Center="0.5,0.5" RadiusX="0.75" RadiusY="0.75">
+                                    <GradientStop Color="#40FFFFFF" Offset="0"/>
+                                    <GradientStop Color="#14FFFFFF" Offset="1"/>
+                                </RadialGradientBrush>
+                            </Ellipse.Fill>
+                        </Ellipse>
+                        <Ellipse StrokeThickness="1">
+                            <Ellipse.Stroke>
+                                <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                    <GradientStop Color="#CCFFFFFF" Offset="0"/>
+                                    <GradientStop Color="#22FFFFFF" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Ellipse.Stroke>
+                        </Ellipse>
+                        <!-- 状态图标：聆听是麦克风、识别是时钟、成功是对勾、出问题是警示。
+                             四种状态共用同一块画布，尺寸和位置不变，切换时不会跳。 -->
+                        <resources:Icon x:Name="MicGlyph" Kind="Microphone" Size="18"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+
+                    <!-- 音频波形 与 一句话说明 共用这一格：
+                         聆听时是波形；出问题时波形收起、换成一句话。 -->
+                    <Grid Margin="13,0,0,0" VerticalAlignment="Center">
+                        <Canvas x:Name="WaveCanvas" Width="86.6" Height="24"/>
+                        <TextBlock x:Name="NoteText" Text="" Visibility="Collapsed"
+                                   FontSize="13.5" FontWeight="Medium"
+                                   Foreground="#F5FFFFFF"
+                                   MaxWidth="430" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center">
+                            <TextBlock.Effect>
+                                <DropShadowEffect Color="#000000" BlurRadius="3" ShadowDepth="0" Opacity="0.45"/>
+                            </TextBlock.Effect>
+                        </TextBlock>
+                    </Grid>
+
+                    <!-- 秒数：聆听时走，识别时停住。 -->
+                    <StackPanel x:Name="TimerPanel" Orientation="Horizontal" Margin="13,0,0,0" VerticalAlignment="Center">
+                        <TextBlock x:Name="DurationText" Text="0.0"
+                                   FontFamily="Segoe UI" FontSize="17" FontWeight="SemiBold"
+                                   Foreground="#F5FFFFFF" VerticalAlignment="Center"/>
+                        <TextBlock Text="秒" FontSize="11.5" Foreground="#99FFFFFF"
+                                   Margin="4,3,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </StackPanel>
-            </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

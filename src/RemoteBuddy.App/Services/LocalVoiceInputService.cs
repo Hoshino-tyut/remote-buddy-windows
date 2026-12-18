@@ -23,7 +23,7 @@ public enum VoiceInputOutcome
     /// <summary>识别出了文字，但没能注入目标窗口（窗口已切换、剪贴板被占用等）。</summary>
     InsertFailed,
 
-    /// <summary>识别出的文字已成功打进目标窗口。</summary>
+    /// <summary>已对核验过的目标发送粘贴指令。不会回读目标应用中的文字。</summary>
     Inserted,
 
     /// <summary>
@@ -48,10 +48,21 @@ public readonly record struct VoiceInputResult(
     bool EnterSent,
     SpeechEmptyReason EmptyReason = SpeechEmptyReason.None)
 {
+    public VoiceFallbackStatus Fallback { get; init; }
+    public bool EnterExpected { get; init; }
+    internal uint? CopiedSequence { get; init; }
+
+    internal VoiceHudResult ForHud(long operationId, bool quickRelease, uint currentSequence)
+    {
+        var fallback = Fallback == VoiceFallbackStatus.Copied && CopiedSequence != currentSequence
+            ? VoiceFallbackStatus.SkippedChanged : Fallback;
+        return new(operationId, Outcome, EmptyReason, fallback, quickRelease, EnterExpected, EnterSent);
+    }
+
     /// <summary>是否识别出了文字。</summary>
     public bool HasText => !string.IsNullOrWhiteSpace(Text);
 
-    /// <summary>文字是否真的打进了目标窗口。</summary>
+    /// <summary>是否已向目标发送粘贴指令。</summary>
     public bool IsInserted => Outcome == VoiceInputOutcome.Inserted;
 
     /// <summary>引擎自己崩了，不是用户没说清。</summary>
@@ -81,12 +92,14 @@ public sealed class VoiceInputSession
         int sessionId,
         VoiceTriggerMode triggerMode,
         CommonPhraseTarget? target,
+        uint clipboardSequence,
         long pressTicks)
     {
         _owner = owner;
         SessionId = sessionId;
         TriggerMode = triggerMode;
         Target = target;
+        ClipboardSequence = clipboardSequence;
         PressTicks = pressTicks;
     }
 
@@ -99,6 +112,7 @@ public sealed class VoiceInputSession
     internal LocalVoiceInputService Owner => _owner;
 
     internal CommonPhraseTarget? Target { get; }
+    internal uint ClipboardSequence { get; }
 
     internal long PressTicks { get; }
 
@@ -303,6 +317,7 @@ public sealed class LocalVoiceInputService
     public VoiceInputSession BeginSession(VoiceTriggerMode triggerMode = VoiceTriggerMode.HoldToTalk)
     {
         _resetBuffer();
+        uint clipboardSequence = _inserter.ClipboardSequence;
         var capturedTarget = _inserter.CaptureTarget();
 
         var session = new VoiceInputSession(
@@ -310,6 +325,7 @@ public sealed class LocalVoiceInputService
             Interlocked.Increment(ref _nextSessionId),
             triggerMode,
             capturedTarget,
+            clipboardSequence,
             Stopwatch.GetTimestamp());
 
         lock (_sync)
@@ -517,28 +533,30 @@ public sealed class LocalVoiceInputService
         // 只记长度不记内容：转写文本属于用户口述内容，写进日志就会随「复制诊断」外泄。
         AppLogger.Info($"语音识别完成，共 {text.Length} 字", "LocalVoiceInput");
 
-        var target = session.Target;
-        bool inserted;
+        VoiceDelivery delivery;
         long injectStart = Stopwatch.GetTimestamp();
         try
         {
-            inserted = _inserter.InsertText(text, target);
+            delivery = _inserter.InsertVoiceText(text, session.Target, session.ClipboardSequence);
         }
         catch (Exception ex)
         {
-            int failedInjectMs = ElapsedMs(injectStart, Stopwatch.GetTimestamp());
-            AppLogger.Error($"文字注入失败（识别结果共 {text.Length} 字）", ex, "LocalVoiceInput");
-            return (new VoiceInputResult(text, VoiceInputOutcome.InsertFailed, false), decodeMs, failedInjectMs);
+            AppLogger.Warn($"文字注入出错：{ex.GetType().Name}", "LocalVoiceInput");
+            delivery = new(false, VoiceFallbackStatus.Failed);
         }
 
-        if (!inserted)
+        if (!delivery.Inserted)
         {
             int failedInjectMs = ElapsedMs(injectStart, Stopwatch.GetTimestamp());
-            AppLogger.Warn($"文字注入未成功，可能是目标窗口已切换（识别结果共 {text.Length} 字）", "LocalVoiceInput");
-            return (new VoiceInputResult(text, VoiceInputOutcome.InsertFailed, false), decodeMs, failedInjectMs);
+            AppLogger.Warn($"文字注入未成功，兜底={delivery.Fallback}，共 {text.Length} 字", "LocalVoiceInput");
+            return (new VoiceInputResult(text, VoiceInputOutcome.InsertFailed, false)
+            {
+                Fallback = delivery.Fallback,
+                CopiedSequence = delivery.CopiedSequence
+            }, decodeMs, failedInjectMs);
         }
 
-        AppLogger.Info($"文字已注入目标窗口，共 {text.Length} 字", "LocalVoiceInput");
+        AppLogger.Info($"已向目标窗口发送粘贴指令，共 {text.Length} 字", "LocalVoiceInput");
 
         if (!_sendEnterAfterInsert)
         {
@@ -553,20 +571,20 @@ public sealed class LocalVoiceInputService
         {
             // 回车键本身可能按下去了却没送到（被更高权限窗口拦、锁定在工作站等）。
             // 以前这里不看返回值就报「已发送回车」，真出事时日志会把人骗过去。
-            if (!_sendEnter())
+            if (session.Target == null || !_inserter.IsTargetActive(session.Target) || !_sendEnter())
             {
-                AppLogger.Warn("回车键没能发出（文字已上屏）", "LocalVoiceInput");
-                return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, false), decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
+                AppLogger.Warn("已发出粘贴指令，回车键未发出", "LocalVoiceInput");
+                return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, false) { EnterExpected = true }, decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
             }
 
             AppLogger.Info("已发送回车", "LocalVoiceInput");
-            return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, true), decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
+            return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, true) { EnterExpected = true }, decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
         }
         catch (Exception ex)
         {
             // 文字已经上屏，回车失败不影响主流程，但必须让用户知道。
-            AppLogger.Error("发送回车失败（文字已上屏）", ex, "LocalVoiceInput");
-            return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, false), decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
+            AppLogger.Warn($"已发出粘贴指令，回车失败：{ex.GetType().Name}", "LocalVoiceInput");
+            return (new VoiceInputResult(text, VoiceInputOutcome.Inserted, false) { EnterExpected = true }, decodeMs, ElapsedMs(injectStart, Stopwatch.GetTimestamp()));
         }
     }
 }

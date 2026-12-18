@@ -44,8 +44,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     // 本地语音输入服务。为空时走原有的快捷键注入路径；注入后识别结果直接上屏并回车。
     private LocalVoiceInputService? _localVoiceInput;
 
-    // 语音浮层的会话代次：每开始一次新会话加一。上一句的识别结果晚回来时据此丢弃，
-    // 不会把正在显示的新会话浮层提前收掉。
+    // 限制试说原文只回到当前轮向导。浮层通过 Token 区分每轮的无文本通知。
     private int _voiceHudGeneration;
 
     // 排空期间又按了一次语音键：记下来，等上一句收尾回到空闲立刻开始，避免快速连说丢按。
@@ -496,12 +495,11 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 语音会话生命周期通知，供屏幕提示浮层使用。
     /// 视图模型不直接依赖任何窗口，全部通过事件外抛。
     ///
-    /// 结束事件携带完整结局而非光秃秃的文字：
-    /// 「识别出来了」不等于「字打进去了」，浮层必须能区分。
+    /// 三类通知共用同一个操作编号。快速松手允许只有结束通知，浮层不接收口述原文。
     /// </summary>
-    public event Action? VoiceHudSessionStarted;
-    public event Action? VoiceHudRecognizing;
-    public event Action<VoiceInputResult>? VoiceHudSessionEnded;
+    public event Action<long>? VoiceHudSessionStarted;
+    public event Action<long>? VoiceHudRecognizing;
+    public event Action<VoiceHudResult>? VoiceHudSessionEnded;
     public event Action<float>? VoiceHudLevelChanged;
     public event Action<RemoteModelType?, CommonPhraseStore>? RequestToggleCommonPhraseOverlay;
     public event Action? RequestCloseCommonPhraseOverlay;
@@ -1506,6 +1504,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     }
                 }
                 IsVoiceActive = false;
+                MappingVm.IsVoiceActive = false;
                 CurrentAudioLevel = 0;
                 ReleaseHeldVoiceShortcut();
                 CloseCommonPhraseOverlay();
@@ -1678,9 +1677,9 @@ public partial class MainViewModel : ObservableObject, IDisposable
 
             if (alreadyEnded)
             {
-                // 界面侧早已收到结束：只把这一小段已录到的音频送去识别，不再点亮界面和浮层。
+                // 不补发开始动画。保留结束通知，确保快速松手失败时也能如实反馈。
                 _activeVoiceSession = null;
-                ScheduleVoiceInputCompletion(session, notifyUi: false);
+                ScheduleVoiceInputCompletion(session, quickRelease: true);
                 return;
             }
 
@@ -1696,7 +1695,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                     $"语音引擎尚未就绪，本次语音的音频将被丢弃（距进程启动 {App.ElapsedSinceStartupMs()}ms）",
                     "MainViewModel");
             }
-            VoiceHudSessionStarted?.Invoke();
+            VoiceHudSessionStarted?.Invoke(token);
         }
 
         if (System.Windows.Application.Current?.Dispatcher != null && !System.Windows.Application.Current.Dispatcher.CheckAccess())
@@ -1748,7 +1747,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 // 识别本身要几百毫秒（长句更久），所以串行排到后台线程：
                 // 之前在界面线程上直接识别，松手那一刻整个窗口连同提示框都会僵住；
                 // 而且上一句没上屏前不能让下一句插队，否则快速连说的文字顺序会乱。
-                ScheduleVoiceInputCompletion(session, notifyUi: true);
+                ScheduleVoiceInputCompletion(session, quickRelease: false);
                 TryStartPendingVoiceSession();
             }
             else if (_liveVoiceToken == 0)
@@ -1778,20 +1777,24 @@ public partial class MainViewModel : ObservableObject, IDisposable
     /// 上一句的识别与粘贴没做完之前，下一句不会插进去 —— 快速连说两句也能按说话顺序上屏。
     /// 识别本身要几百毫秒（长句更久），所以整个流程在后台线程排队执行。
     /// </summary>
-    private void ScheduleVoiceInputCompletion(ActiveVoiceSession session, bool notifyUi)
+    private void ScheduleVoiceInputCompletion(ActiveVoiceSession session, bool quickRelease)
     {
-        if (session.InputSession is not { } input || _localVoiceInput is not { } voiceInput)
+        if (session.InputSession is not { } input)
+        {
+            VoiceHudSessionEnded?.Invoke(new(session.Token, VoiceInputOutcome.NoSpeech,
+                SpeechEmptyReason.NoEngine, QuickRelease: quickRelease, AbortReason: VoiceAbortReason.EngineNotReady));
             return;
+        }
 
         // 先记下松手时刻（已有则沿用）并立刻取音频快照，
         // 必须在下一轮 BeginSession 清空共享识别缓冲之前取走。
-        voiceInput.MarkKeyReleased(input);
-        if (notifyUi) VoiceHudRecognizing?.Invoke();
+        input.Owner.MarkKeyReleased(input);
+        if (!quickRelease) VoiceHudRecognizing?.Invoke(session.Token);
 
         lock (_voiceProcessingLock)
         {
             _voiceProcessingTail = _voiceProcessingTail.ContinueWith(
-                _ => RunVoiceInputCompletion(voiceInput, session, input, notifyUi),
+                _ => RunVoiceInputCompletion(session, input, quickRelease),
                 CancellationToken.None,
                 TaskContinuationOptions.None,
                 TaskScheduler.Default);
@@ -1799,31 +1802,35 @@ public partial class MainViewModel : ObservableObject, IDisposable
     }
 
     private void RunVoiceInputCompletion(
-        LocalVoiceInputService voiceInput,
         ActiveVoiceSession session,
         VoiceInputSession input,
-        bool notifyUi)
+        bool quickRelease)
     {
-        VoiceInputResult result;
+        VoiceInputResult? completed = null;
         try
         {
-            result = voiceInput.EndSession(input);
+            // 后台完成插入或兜底，之后才通知界面。新会话不影响这一步。
+            completed = input.Owner.EndSession(input);
         }
         catch (Exception ex)
         {
-            AppLogger.Error("语音会话结算失败", ex, "MainViewModel");
-            return;
+            AppLogger.Warn($"语音会话结算失败：{ex.GetType().Name}", "MainViewModel");
         }
 
-        if (!notifyUi || System.Windows.Application.Current?.Dispatcher is not { } dispatcher)
+        if (System.Windows.Application.Current?.Dispatcher is not { HasShutdownStarted: false } dispatcher)
             return;
 
         dispatcher.BeginInvoke(() =>
         {
-            // 结果回来前已经开了下一轮会话：这一句属于上一轮浮层，不能盖掉新会话的显示。
-            if (session.HudGeneration != Volatile.Read(ref _voiceHudGeneration)) return;
-            ActiveOnboardingVm?.CompleteVoiceTrial(result.Text);
-            VoiceHudSessionEnded?.Invoke(result);
+            var status = completed?.ForHud(session.Token, quickRelease, CommonPhraseInserterForTest.ClipboardSequence)
+                ?? new VoiceHudResult(session.Token, VoiceInputOutcome.NoSpeech,
+                    QuickRelease: quickRelease, AbortReason: VoiceAbortReason.ProcessingFailed);
+            VoiceHudSessionEnded?.Invoke(status);
+            if (!quickRelease && session.HudGeneration == Volatile.Read(ref _voiceHudGeneration))
+            {
+                if (completed is { } result) ActiveOnboardingVm?.CompleteVoiceTrial(result.Text);
+                else ActiveOnboardingVm?.FailVoiceTrial("语音处理失败，请重试");
+            }
         });
     }
 
@@ -2448,13 +2455,19 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _activeVoiceSession = null;
         // 被顶掉/断开的那一句直接作废并释放已取走的音频快照：不识别、不上屏。
         if (session is { InputSession: { } input })
-            _localVoiceInput?.CancelSession(input);
+            input.Owner.CancelSession(input);
         lock (_voiceLifecycleLock) _pendingVoiceStartAddress = 0;
-        // 让还在路上的旧结果认不出自己的浮层代次，不会盖掉之后的新会话。
+        // 禁止之前排队的结果写回试说预览。
         Interlocked.Increment(ref _voiceHudGeneration);
         _voiceKeyGuard.EndShortcutHold();
         _voiceKeyGuardOwnerAddress = 0;
         NativeInputSender.ReleaseAllHeldSyntheticKeys();
+        if (session is { } interrupted && System.Windows.Application.Current?.Dispatcher is
+            { HasShutdownStarted: false } dispatcher && dispatcher.CheckAccess())
+        {
+            VoiceHudSessionEnded?.Invoke(new(interrupted.Token, VoiceInputOutcome.NoSpeech,
+                AbortReason: VoiceAbortReason.Interrupted));
+        }
     }
 
     /// <summary>

@@ -147,7 +147,19 @@ public sealed class LocalSpeechRecognizer : IDisposable
             config.DecodingMethod = "greedy_search";
         }
 
-        _recognizer = new SherpaOnnx.OfflineRecognizer(config);
+        var recognizer = new SherpaOnnx.OfflineRecognizer(config);
+        try
+        {
+            // 原生库打不开模型时，托管构造函数仍可能成功，直到读取结果才抛异常。
+            // 用独立的静音流走完解码和结果读取，不接触遥控器的录音缓冲。
+            _ = DecodeOnce(recognizer, new float[SampleRate]);
+        }
+        catch (Exception ex)
+        {
+            recognizer.Dispose();
+            throw new InvalidOperationException("离线语音引擎未能完成启动自检，请检查模型文件和路径。", ex);
+        }
+        _recognizer = recognizer;
         HotwordsEnabled = useHotwords;
     }
 

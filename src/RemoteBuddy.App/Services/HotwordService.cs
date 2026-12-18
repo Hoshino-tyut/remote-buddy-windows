@@ -142,9 +142,9 @@ public static class HotwordService
     /// <summary>界面上一行说明：几个词、超没超上限。</summary>
     public static string DescribeCount(int count) => count switch
     {
-        0 => "清单是空的 —— 识别照常，只是不会偏向任何词。",
-        <= RecommendedLimit => $"当前生效 {count} 个词。",
-        _ => $"当前生效 {count} 个词，超过建议上限 {RecommendedLimit} 个，热词之间会互相干扰，建议删掉一些。",
+        0 => "尚未添加",
+        <= RecommendedLimit => $"已生效 {count} 个",
+        _ => $"已生效 {count} 个，建议不超过 {RecommendedLimit} 个",
     };
 
     internal static IReadOnlyList<string> Parse(IEnumerable<string> lines) => lines

@@ -1,13 +1,11 @@
 // Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
-using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
-using System.Windows.Threading;
 using RemoteBuddy.App.Resources;
 using RemoteBuddy.App.Services;
 using RemoteBuddy.App.ViewModels;
@@ -119,18 +117,6 @@ public partial class MainWindow : Window
     private DevicesPage? _devicesPage;
     private MappingPage? _mappingPage;
 
-    /// <summary>按实际滚动量微调窗口高度时还剩几次机会，防止来回补成死循环。</summary>
-    private int _fitCorrectionsLeft;
-    private (double Extent, double Viewport, bool Scrolls)? _lastFitVerdict;
-
-    /// <summary>页面尺寸变化后延迟重算高度用的定时器，避免一次改动触发十几次布局。</summary>
-    private DispatcherTimer? _sizingTimer;
-
-    /// <summary>导航栏列宽，与 XAML 里的 ColumnDefinition 一致。</summary>
-    private const double SidebarWidth = 224;
-
-    /// <summary>内容区左右边距，与 ContentHost 的 Margin 一致。</summary>
-    private const double ContentHorizontalMargin = 36;
     private CommonPhrasesPage? _commonPhrasesPage;
     private AboutPage? _aboutPage;
     private CommonPhraseOverlayWindow? _commonPhraseOverlayWindow;
@@ -141,6 +127,9 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        // Start inside the work area and let Windows handle subsequent sizing.
+        Width = Math.Min(Width, SystemParameters.WorkArea.Width);
+        Height = Math.Min(Height, SystemParameters.WorkArea.Height);
         Loaded += OnLoaded;
         Activated += OnWindowActivatedChanged;
         Deactivated += OnWindowActivatedChanged;
@@ -457,11 +446,6 @@ public partial class MainWindow : Window
 
         if (DataContext is MainViewModel vm)
         {
-            vm.MappingVm.CurrentMappings.CollectionChanged -= OnMappingCollectionChanged;
-            if (_generalPage != null) _generalPage.SizeChanged -= OnSizingPageSizeChanged;
-            if (_mappingPage != null) _mappingPage.SizeChanged -= OnSizingPageSizeChanged;
-            _sizingTimer?.Stop();
-            _sizingTimer = null;
             vm.IsMainWindowActive = false;
             vm.PropertyChanged -= OnViewModelPropertyChanged;
             vm.PropertyChanged -= OnTrayStateChanged;
@@ -498,211 +482,7 @@ public partial class MainWindow : Window
             vm.PropertyChanged += OnViewModelPropertyChanged;
             SwitchPage(vm.ActivePageName);
             UpdateWindowActiveState();
-
-            // 按键映射页的卡片数量会变：连上遥控器、换掉遥控器都会重排。
-            // 窗口高度是照着它的内容定的，所以这里跟着重新量一次。
-            vm.MappingVm.CurrentMappings.CollectionChanged += OnMappingCollectionChanged;
-
-            // 按键映射页的卡片数量会变（连上遥控器、换掉遥控器）；通用页现在是定高布局，
-            // 提示都在行内单行显示，不再改变页面高度。两页都在尺寸变化时重算一次，兜住后续布局调整。
-            if (_generalPage != null) _generalPage.SizeChanged += OnSizingPageSizeChanged;
-            if (_mappingPage != null) _mappingPage.SizeChanged += OnSizingPageSizeChanged;
-
-            // 首帧前就把高度定下来。Loaded 时布局还没跑过、ActualWidth 是 0，
-            // 所以先同步排一次版（UpdateLayout），再量——全程在首帧渲染之前，
-            // 用户看不到 760 被拉高到 1006 那一下。
-            FitWindowToMappingContent(recenter: true);
         }
-    }
-
-    private void OnMappingCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        // 集合变动时页面这一帧还没排完，等布局收尾再量才准。
-        Dispatcher.BeginInvoke(new Action(() => FitWindowToMappingContent()), DispatcherPriority.Loaded);
-    }
-
-    /// <summary>
-    /// 把窗口钉成「内容最长的那页全部展开」那么高。
-    ///
-    /// 用户要求宽度固定、不许鼠标拉伸，高度以按键映射页为准；通用页也是定长表单，
-    /// 所以两页各量一次取高的那个，谁都不出滚动条。设备、常用语那种不定长的列表页
-    /// 不参与 —— 它们本来就该滚。
-    ///
-    /// 收敛方式是「量 → 改 → 再排一次版 → 再量」，最多三轮。改完高度后顶部那些
-    /// 提示条可能才出现（它们也要吃高度），所以必须重排后复量一次，不能只算一遍。
-    /// 三轮都在首帧渲染前同步完成，用户看不到中间尺寸。
-    ///
-    /// 全程用的都是布局系统自己算出来的数字（内容区宽度、页面自然高度），
-    /// 不拆常数 —— 差 28 像素就是靠这个发现的。
-    /// </summary>
-    private void FitWindowToMappingContent(bool recenter = false)
-    {
-        if (_mappingPage is null) return;
-
-        string source = string.Empty;
-        double applied = Height;
-        bool changed = false;
-
-        for (int pass = 0; pass < 3; pass++)
-        {
-            UpdateLayout();
-
-            double width = ContentWidth;
-            if (width <= 0) return;
-
-            double mappingHeight = MeasurePageHeight(_mappingPage, width);
-            double generalHeight = MeasurePageHeight(_generalPage, width);
-
-            double pageHeight = Math.Max(mappingHeight, generalHeight);
-            if (pageHeight <= 0) return;
-
-            // 页面以外吃掉的高度（标题栏、边距、顶部提示条）问布局要，不自己拆常数。
-            double overhead = ChromeOverhead;
-            source = $"{pageHeight:0} + 其余占位 {overhead:0}";
-            double target = WindowSizing.FitHeight(pageHeight + overhead, SystemParameters.WorkArea.Height);
-
-            if (Math.Abs(target - Height) <= 0.5) break;
-
-            MinHeight = target;
-            MaxHeight = target;
-            Height = target;
-            applied = target;
-            changed = true;
-        }
-
-        if (changed)
-        {
-            AppLogger.Info($"窗口高度定为 {applied:0}（{source}）", nameof(MainWindow));
-        }
-
-        if (recenter)
-        {
-            // 高度变了但左上角没动，窗口会往下长出屏幕一截，重新居中一次。
-            var workArea = SystemParameters.WorkArea;
-            Left = workArea.Left + (workArea.Width - Width) / 2;
-            Top = workArea.Top + (workArea.Height - Height) / 2;
-        }
-
-        _fitCorrectionsLeft = 2;
-        Dispatcher.BeginInvoke(new Action(VerifyMappingFit), DispatcherPriority.Loaded);
-    }
-
-    /// <summary>
-    /// 内容区宽度。布局跑过就用实测值；还没跑过就按窗口宽度推算 ——
-    /// 窗口宽度、侧栏列宽、内容区边距全是常量，推出来的和实测一样。
-    /// </summary>
-    private double ContentWidth => ContentHost.ActualWidth > 0
-        ? ContentHost.ActualWidth
-        : Width - SidebarWidth - ContentHorizontalMargin * 2;
-
-    /// <summary>窗口高度里不属于页面的那一块：标题栏、上下边距、顶部提示条。</summary>
-    private double ChromeOverhead => PageContentContainer.ActualHeight > 0
-        ? Height - PageContentContainer.ActualHeight
-        : ContentHost.Margin.Top + ContentHost.Margin.Bottom;
-
-    private void OnSizingPageSizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        // 只有高度变化才需要重算；宽度是固定的，横向变化只可能是滚动条引起的抖动。
-        if (Math.Abs(e.NewSize.Height - e.PreviousSize.Height) < 0.5) return;
-        ScheduleFit();
-    }
-
-    private void ScheduleFit()
-    {
-        if (_sizingTimer is null)
-        {
-            _sizingTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
-            {
-                Interval = TimeSpan.FromMilliseconds(150)
-            };
-            _sizingTimer.Tick += (_, _) =>
-            {
-                _sizingTimer?.Stop();
-                FitWindowToMappingContent();
-            };
-        }
-        _sizingTimer.Stop();
-        _sizingTimer.Start();
-    }
-
-    /// <summary>量一页的自然高度；量不出来就当 0，让另一页说话。</summary>
-    private double MeasurePageHeight(FrameworkElement? page, double width)
-    {
-        if (page is null) return 0;
-        try
-        {
-            double height = PageSizing.MeasureNaturalHeight(page, width);
-            return double.IsNaN(height) || height <= 0 ? 0 : height;
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Error("量页面高度失败", ex, nameof(MainWindow));
-            return 0;
-        }
-    }
-
-    private void ApplyWindowHeight(double target, string source)
-    {
-        if (Math.Abs(target - Height) <= 0.5) return;
-
-        MinHeight = target;
-        MaxHeight = target;
-        Height = target;
-        AppLogger.Info($"窗口高度定为 {target:0}（{source}）", nameof(MainWindow));
-
-        // 等这一帧排完再用滚动区的真实数字核对一次。
-        Dispatcher.BeginInvoke(new Action(VerifyMappingFit), DispatcherPriority.Loaded);
-    }
-
-    /// <summary>
-    /// 核对窗口够不够高：内容总高比可视高多出来的部分，就是还藏着的那些。
-    /// 补两次还差就不管了 —— 那种情况多半是屏幕本身就放不下，再补只会顶出屏幕。
-    /// 只核对参与定高的那两页；列表页本来就该滚，不归这里管。
-    /// </summary>
-    private void VerifyMappingFit()
-    {
-        FrameworkElement? page = SizingPage((DataContext as MainViewModel)?.ActivePageName);
-        if (page is null) return;
-
-        var (extent, viewport) = PageSizing.DescribeScroll(page);
-        // 页面不在前台时滚动区还没排过，两个数都是 0，没什么可核对的。
-        if (extent <= 0 || viewport <= 0) return;
-
-        double shortfall = extent - viewport;
-        if (shortfall > 1 && _fitCorrectionsLeft > 0)
-        {
-            _fitCorrectionsLeft--;
-            AppLogger.Info($"映射页还差 {shortfall:0} 像素才全显示，按差值补高", nameof(MainWindow));
-            double target = WindowSizing.FitHeight(Height + shortfall, SystemParameters.WorkArea.Height);
-            ApplyWindowHeight(target, $"内容 {extent:0} - 可视 {viewport:0} 的差额");
-            return;
-        }
-
-        string verdict = shortfall > 1 ? "仍要滚动（屏幕放不下这么高）" : "无需滚动";
-        // 一次页面切换会排进来十几条核对请求，数字完全一样。
-        // 结论没变化就不重复打，日志里只留真正变了的那一次。
-        var signature = (Math.Round(extent), Math.Round(viewport), shortfall > 1);
-        if (_lastFitVerdict != signature)
-        {
-            _lastFitVerdict = signature;
-            AppLogger.Info($"窗口高度核对：内容 {extent:0}，可视 {viewport:0}，{verdict}", nameof(MainWindow));
-        }
-        UpdateScrollHint();
-    }
-
-    /// <summary>
-    /// 页面真的滚起来时给一句提示。只对参与定高的两页生效 —— 列表页本来就该滚，
-    /// 在那种页面上常驻一句提示属于噪音。
-    /// </summary>
-    private void UpdateScrollHint()
-    {
-        bool show = false;
-        if (SizingPage((DataContext as MainViewModel)?.ActivePageName) is { } page)
-        {
-            var (extent, viewport) = PageSizing.DescribeScroll(page);
-            show = extent > 0 && viewport > 0 && extent - viewport > 1;
-        }
-        ScrollHintChip.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnRequestToggleCommonPhraseOverlay(Core.Models.RemoteModelType? model, Core.Config.CommonPhraseStore store)
@@ -774,23 +554,8 @@ public partial class MainWindow : Window
         if (e.PropertyName == nameof(MainViewModel.ActivePageName) && sender is MainViewModel vm)
         {
             SwitchPage(vm.ActivePageName);
-
-            // 切进参与定高的页面时再量一次：这时候页面才真正挂到可视树上，
-            // 滚动区的「内容高 / 可视高」才有真值，也就才能核对出窗口够不够高。
-            if (SizingPage(vm.ActivePageName) is not null)
-            {
-                Dispatcher.BeginInvoke(new Action(() => FitWindowToMappingContent()), DispatcherPriority.Loaded);
-            }
         }
     }
-
-    /// <summary>参与窗口定高的页面：只有这两页是定长表单，列表页本来就该滚。</summary>
-    private FrameworkElement? SizingPage(string? pageName) => pageName switch
-    {
-        "General" => _generalPage,
-        "Mapping" => _mappingPage,
-        _ => null
-    };
 
     private void SwitchPage(string pageName)
     {
@@ -804,8 +569,5 @@ public partial class MainWindow : Window
             "About" => _aboutPage,
             _ => _generalPage
         };
-
-        // 新页面这一帧还没排完，等布局收尾再看它要不要滚。
-        Dispatcher.BeginInvoke(new Action(UpdateScrollHint), DispatcherPriority.Loaded);
     }
 }

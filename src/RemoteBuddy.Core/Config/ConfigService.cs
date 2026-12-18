@@ -576,6 +576,7 @@ public class ConfigService
             Version = source.Version,
             Language = source.Language,
             LaunchAtStartup = source.LaunchAtStartup,
+            UseDarkTheme = source.UseDarkTheme,
             StartupEntryCleanupDone = source.StartupEntryCleanupDone,
             MinimizeToTrayOnClose = source.MinimizeToTrayOnClose,
             DiagnosticLoggingEnabled = source.DiagnosticLoggingEnabled,

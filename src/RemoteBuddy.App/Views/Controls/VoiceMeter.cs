@@ -25,16 +25,15 @@ public sealed class VoiceMeter : FrameworkElement
 
     private static readonly TimeSpan TickInterval = TimeSpan.FromMilliseconds(33);
 
-    private static readonly Brush BarBrush = new LinearGradientBrush
+    public static readonly DependencyProperty BarBrushProperty = DependencyProperty.Register(
+        nameof(BarBrush), typeof(Brush), typeof(VoiceMeter),
+        new FrameworkPropertyMetadata(Brushes.Teal, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public Brush BarBrush
     {
-        StartPoint = new Point(0, 0),
-        EndPoint = new Point(0, 1),
-        GradientStops =
-        {
-            new GradientStop(Color.FromRgb(0xA6, 0xFF, 0xCE), 0),
-            new GradientStop(Color.FromRgb(0x3B, 0xE0, 0x8A), 1)
-        }
-    };
+        get => (Brush)GetValue(BarBrushProperty);
+        set => SetValue(BarBrushProperty, value);
+    }
 
     private readonly DispatcherTimer _tick = new(DispatcherPriority.Render);
 

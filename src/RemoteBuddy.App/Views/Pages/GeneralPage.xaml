@@ -3,565 +3,276 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:resources="clr-namespace:RemoteBuddy.App.Resources"
              xmlns:controls="clr-namespace:RemoteBuddy.App.Views.Controls"
-             xmlns:converters="clr-namespace:RemoteBuddy.App.Converters">
+             xmlns:converters="clr-namespace:RemoteBuddy.App.Converters"
+             Foreground="{DynamicResource PrimaryTextBrush}">
     <UserControl.Resources>
-        <!-- ── 纸面：浅色画布上的文字与面板 ── -->
-        <SolidColorBrush x:Key="InkBrush" Color="#15171A"/>
-        <SolidColorBrush x:Key="InkFaintBrush" Color="#8A909A"/>
-        <SolidColorBrush x:Key="NoteBrush" Color="#9A5B00"/>
-        <SolidColorBrush x:Key="HairlineBrush" Color="#ECEEF1"/>
-        <SolidColorBrush x:Key="PanelBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="PanelBorderBrush" Color="#E3E5E9"/>
-
-        <!-- ── 舞台：深色底上的文字与信号色 ──
-             状态色不用视图模型里那套字符串 —— 那是给浅色底准备的，
-             压在深色舞台上会发暗。这里按「就绪 / 待处理 / 没连上」直接给亮色。 -->
-        <SolidColorBrush x:Key="StageTextBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="StageSoftBrush" Color="#D9FFFFFF"/>
-        <SolidColorBrush x:Key="StageMutedBrush" Color="#8B93A1"/>
-        <SolidColorBrush x:Key="StageOkBrush" Color="#4BE38A"/>
-        <SolidColorBrush x:Key="StageWarnBrush" Color="#FFB84D"/>
-        <SolidColorBrush x:Key="StageOffBrush" Color="#6B7280"/>
-        <SolidColorBrush x:Key="StageHoleBrush" Color="#59FFFFFF"/>
-        <SolidColorBrush x:Key="StageLinkBrush" Color="#7DB5FF"/>
-
-        <converters:EqualValueToBrushConverter x:Key="StageReadyBrush" ActiveBrush="{StaticResource StageOkBrush}" InactiveBrush="{StaticResource StageOffBrush}"/>
-        <converters:EqualValueToBrushConverter x:Key="StageAttentionBrush" ActiveBrush="{StaticResource StageOkBrush}" InactiveBrush="{StaticResource StageWarnBrush}"/>
-        <converters:EqualValueToBrushConverter x:Key="StageLiveBrush" ActiveBrush="{StaticResource StageOkBrush}" InactiveBrush="{StaticResource StageHoleBrush}"/>
-
-        <LinearGradientBrush x:Key="StageBackgroundBrush" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#1D2026" Offset="0"/>
-            <GradientStop Color="#121418" Offset="1"/>
-        </LinearGradientBrush>
-
-        <!-- 舞台上的文字链：没有底，悬停才浮起一层极淡的白。 -->
-        <Style x:Key="StageLinkButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="7,3"/>
-            <Setter Property="Margin" Value="0,0,-7,0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Foreground" Value="{StaticResource StageLinkBrush}"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="7" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+        <converters:EqualValueToBrushConverter x:Key="DeviceDot" ActiveBrush="{StaticResource SuccessTextBrush}" InactiveBrush="{StaticResource QuietBrush}"/>
+        <converters:EqualValueToBrushConverter x:Key="ReadyDot" ActiveBrush="{StaticResource SuccessTextBrush}" InactiveBrush="{StaticResource WarningTextBrush}"/>
+        <Style x:Key="Panel" TargetType="Border">
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderColorBrush}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="21,18"/>
         </Style>
-
-        <!-- 舞台上的一整行入口：整行可点，悬停浮起一层极淡的白。 -->
-        <Style x:Key="StageRowButtonStyle" TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="7,5"/>
-            <Setter Property="Margin" Value="-7,0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="8" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#14FFFFFF"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
-
-        <!-- 页眉右侧的次要操作：白底细边，不抢舞台的注意力。 -->
-        <Style x:Key="QuietButtonStyle" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="#FFFFFF"/>
-            <Setter Property="BorderBrush" Value="{StaticResource PanelBorderBrush}"/>
-            <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
+        <Style x:Key="Label" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="Detail" TargetType="TextBlock" BasedOn="{StaticResource Label}">
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
             <Setter Property="FontSize" Value="12.5"/>
-            <Setter Property="Padding" Value="12,5"/>
-        </Style>
-
-        <!-- ── 设置列表 ──
-             一张面板、四个分组：组名在左列，设置行在右列。
-             每行三格：名称、说明、控件 —— 说明从悬停气泡里搬到了明面上，
-             第一次用的人不用逐个去猜。 -->
-        <Style x:Key="GroupNameStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
-            <Setter Property="VerticalAlignment" Value="Top"/>
-            <Setter Property="Margin" Value="0,9,0,0"/>
-        </Style>
-
-        <Style x:Key="RowLabelStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Foreground" Value="{StaticResource InkBrush}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
-        </Style>
-
-        <Style x:Key="RowDescStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource InkFaintBrush}"/>
-            <Setter Property="VerticalAlignment" Value="Center"/>
             <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-            <Setter Property="Margin" Value="0,0,16,0"/>
         </Style>
-
-        <Style x:Key="RowNoteStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Foreground" Value="{StaticResource NoteBrush}"/>
-            <Setter Property="TextWrapping" Value="Wrap"/>
-            <Setter Property="Margin" Value="0,0,0,6"/>
-        </Style>
-
-        <Style x:Key="GroupDividerStyle" TargetType="Border">
+        <Style x:Key="Rule" TargetType="Border">
             <Setter Property="Height" Value="1"/>
-            <Setter Property="Background" Value="{StaticResource HairlineBrush}"/>
-            <Setter Property="Margin" Value="20,0"/>
+            <Setter Property="Background" Value="{DynamicResource BorderColorBrush}"/>
+            <Setter Property="Margin" Value="0,11"/>
+        </Style>
+        <Style x:Key="Action" TargetType="Button">
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderColorBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource PrimaryTextBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Padding" Value="13,7"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Face" Padding="{TemplateBinding Padding}" CornerRadius="7" BorderThickness="1"
+                                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}">
+                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource LinkBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource SelectionTintBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Face" Property="Opacity" Value="0.55"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource Action}">
+            <Setter Property="Foreground" Value="{DynamicResource LinkBrush}"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="6,4"/>
+            <Setter Property="Margin" Value="-7,0,0,0"/>
+        </Style>
+        <Style x:Key="Option" TargetType="CheckBox" BasedOn="{StaticResource SwitchCheckBoxStyle}">
+            <Setter Property="HorizontalAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Margin" Value="0,0,-10,0"/>
         </Style>
     </UserControl.Resources>
-
-    <ScrollViewer Style="{DynamicResource PageScrollViewerStyle}" VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="0,0,0,20">
-
-            <!-- 页眉：标题、副标题，向导入口收在右上角。 -->
-            <Grid Margin="0,0,0,14">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <TextBlock Text="通用" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="设备状态与偏好设置" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}"
-                           Margin="12,0,0,0" VerticalAlignment="Center"/>
-                <Button Grid.Column="2" Style="{StaticResource QuietButtonStyle}" VerticalAlignment="Center"
-                        Command="{Binding GeneralVm.RerunWizardCommand}"
-                        AutomationProperties.Name="重新运行设置向导"
-                        ToolTip="重新走一遍初次启动时的配置步骤。">
+    <ScrollViewer Style="{DynamicResource PageScrollViewerStyle}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="0,0,4,4">
+            <DockPanel Margin="0,0,0,18">
+                <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Command="{Binding GeneralVm.RerunWizardCommand}" AutomationProperties.Name="重新运行配对向导">
                     <StackPanel Orientation="Horizontal">
-                        <resources:Icon Kind="Refresh" Size="13" VerticalAlignment="Center"/>
-                        <TextBlock Text="重新运行向导" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                        <resources:Icon Kind="Refresh" Size="15" VerticalAlignment="Center"/>
+                        <TextBlock Text="设置向导" Margin="7,0,0,0"/>
                     </StackPanel>
                 </Button>
-            </Grid>
-
-            <!-- ── 舞台：设备与语音 ──
-                 首屏的视觉重点。左半边是「连着哪台遥控器、权限与驱动正不正常」，
-                 右半边是「语音听写现在能不能用、麦克风有没有声音」——
-                 胶囊里的音量条和屏幕上的听写浮层用的是同一套波形。 -->
-            <Border Background="{StaticResource StageBackgroundBrush}" CornerRadius="16" Padding="22,18">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="1.08*"/>
-                    </Grid.ColumnDefinitions>
-
-                    <!-- 左：遥控器 -->
-                    <Grid Grid.Column="0">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
-
-                        <!-- 遥控器立绘：顶上的小孔是麦克风，正在听的时候亮起来。 -->
-                        <Grid Width="50" Height="84" VerticalAlignment="Center" Margin="0,0,18,0">
-                            <Border CornerRadius="17" BorderBrush="#4DFFFFFF" BorderThickness="1.4">
-                                <Border.Background>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#1AFFFFFF" Offset="0"/>
-                                        <GradientStop Color="#05FFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Border.Background>
-                            </Border>
-                            <Ellipse Width="5" Height="5" VerticalAlignment="Top" Margin="0,11,0,0"
-                                     Fill="{Binding IsVoiceActive, Converter={StaticResource StageLiveBrush}, ConverterParameter=True}"/>
-                            <Ellipse Width="22" Height="22" Stroke="#4DFFFFFF" StrokeThickness="1.4" VerticalAlignment="Center" Margin="0,4,0,0"/>
-                            <Ellipse Width="8" Height="8" Fill="#4DFFFFFF" VerticalAlignment="Center" Margin="0,4,0,0"/>
-                            <Border Width="8" Height="4" CornerRadius="2" Background="#38FFFFFF" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="11,0,0,12"/>
-                            <Border Width="8" Height="4" CornerRadius="2" Background="#38FFFFFF" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,11,12"/>
-                        </Grid>
-
-                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <Grid>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock Text="遥控器" Foreground="{StaticResource StageMutedBrush}" FontSize="11.5" VerticalAlignment="Center"/>
-                                    <Border Margin="10,0,0,0" CornerRadius="9" Padding="8,2" Background="#1FFFFFFF" VerticalAlignment="Center">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="6" Height="6" VerticalAlignment="Center"
-                                                     Fill="{Binding GeneralVm.RemoteReady, Converter={StaticResource StageReadyBrush}, ConverterParameter=True}"/>
-                                            <TextBlock Text="{Binding GeneralVm.RemoteStatusText}" Foreground="{StaticResource StageSoftBrush}" FontSize="11"
-                                                       Margin="6,0,0,0" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Border>
-                                </StackPanel>
-                                <Button HorizontalAlignment="Right" VerticalAlignment="Center"
-                                        Style="{StaticResource StageLinkButtonStyle}"
-                                        Command="{Binding GeneralVm.GoToDevicesCommand}"
-                                        AutomationProperties.Name="遥控器连接，管理遥控器">
+                <TextBlock Text="通用设置" Style="{StaticResource Heading}" FontSize="24"/>
+            </DockPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="16"/>
+                    <ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="148"/>
+                    <RowDefinition Height="16"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <Border Background="{DynamicResource BluePanelBrush}" CornerRadius="15">
+                    <Grid ClipToBounds="True">
+                        <Canvas Width="144" Height="148" HorizontalAlignment="Right" IsHitTestVisible="False">
+                            <Canvas.Clip>
+                                <RectangleGeometry Rect="-80,0,224,148" RadiusX="15" RadiusY="15"/>
+                            </Canvas.Clip>
+                            <Ellipse Width="185" Height="185" Canvas.Left="-20" Canvas.Top="-13" Stroke="{DynamicResource RingBrush}" Opacity=".30"/>
+                            <Ellipse Width="145" Height="145" Canvas.Top="7" Stroke="{DynamicResource RingBrush}" Fill="{DynamicResource RingBrush}" Opacity=".18"/>
+                            <Image Source="/RemoteBuddy.App;component/Resources/ChromecastG9N9NPhoto.png"
+                                   Height="226" Width="76" Canvas.Left="15" Canvas.Top="13" RenderTransformOrigin=".5,.5"
+                                   RenderOptions.BitmapScalingMode="HighQuality">
+                                <Image.RenderTransform><RotateTransform Angle="23"/></Image.RenderTransform>
+                                <Image.Effect><DropShadowEffect Color="#19356A" ShadowDepth="6" Direction="292" BlurRadius="17" Opacity=".30"/></Image.Effect>
+                            </Image>
+                        </Canvas>
+                        <Grid Margin="22,20,119,16">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                                <TextBlock Text="遥控器" Style="{StaticResource Label}" FontWeight="SemiBold"/>
+                                <Border Background="{DynamicResource GlassWhiteBrush}" Margin="10,0,0,0" CornerRadius="10" Padding="8,3">
                                     <StackPanel Orientation="Horizontal">
-                                        <TextBlock Text="管理" VerticalAlignment="Center"/>
-                                        <resources:Icon Kind="ArrowRight" Size="12" Margin="4,0,0,0" VerticalAlignment="Center"/>
+                                        <Ellipse Width="7" Height="7" Fill="{Binding GeneralVm.RemoteReady, Converter={StaticResource DeviceDot}, ConverterParameter=True}"/>
+                                        <TextBlock Text="{Binding GeneralVm.RemoteStatusText}" Margin="6,0,0,0" Style="{StaticResource Detail}" FontSize="11.5"/>
                                     </StackPanel>
-                                </Button>
-                            </Grid>
-
-                            <TextBlock Text="{Binding ConnectedDeviceName}" Foreground="{StaticResource StageTextBrush}"
-                                       FontSize="22" FontWeight="SemiBold" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"/>
-
-                            <Border Height="1" Background="#1AFFFFFF" Margin="0,13,0,0"/>
-
-                            <Button Style="{StaticResource StageRowButtonStyle}" Margin="-7,8,-7,0"
-                                    Command="{Binding GeneralVm.GoToPermissionsCommand}"
-                                    AutomationProperties.Name="权限与驱动，查看详情">
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Ellipse Width="6" Height="6" VerticalAlignment="Center"
-                                             Fill="{Binding GeneralVm.PermissionsReady, Converter={StaticResource StageAttentionBrush}, ConverterParameter=True}"/>
-                                    <TextBlock Grid.Column="1" Text="权限与驱动" Foreground="{StaticResource StageSoftBrush}" FontSize="12.5"
-                                               Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding GeneralVm.PermissionsSummary}" Foreground="{StaticResource StageMutedBrush}" FontSize="12"
-                                               Margin="12,0,10,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    <resources:Icon Grid.Column="3" Kind="ArrowRight" Size="12" VerticalAlignment="Center"
-                                                    Foreground="{StaticResource StageMutedBrush}"/>
-                                </Grid>
+                                </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding ConnectedDeviceName}" ToolTip="{Binding ConnectedDeviceName}"
+                                       Style="{StaticResource Heading}" FontSize="21" Margin="0,0,0,1" TextTrimming="CharacterEllipsis"/>
+                            <Button Command="{Binding GeneralVm.GoToDevicesCommand}" VerticalAlignment="Bottom" HorizontalAlignment="Left" Style="{StaticResource Link}">
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="管理设备"/>
+                                    <resources:Icon Kind="ArrowRight" Size="15" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                                </StackPanel>
+                            </Button>
+                        </Grid>
+                    </Grid>
+                </Border>
+                <Border Grid.Column="2" Background="{DynamicResource TealPanelBrush}" CornerRadius="15">
+                    <Grid Margin="22,20,22,18">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Top">
+                            <resources:Icon Kind="Microphone" Size="18" Foreground="{DynamicResource TealBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Text="语音听写" Style="{StaticResource Label}" FontWeight="SemiBold" Margin="6,0,0,0"/>
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" Orientation="Horizontal">
+                            <Ellipse Width="9" Height="9" Fill="{Binding GeneralVm.VoiceInputReady, Converter={StaticResource ReadyDot}, ConverterParameter=True}" Margin="1,0,9,0"/>
+                            <TextBlock Text="{Binding GeneralVm.VoiceInputStatusText}" FontSize="22" Style="{StaticResource Heading}"
+                                       Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}"/>
+                            <TextBlock Text="正在听" FontSize="22" Style="{StaticResource Heading}"
+                                       Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                        </StackPanel>
+                        <Grid HorizontalAlignment="Right" VerticalAlignment="Center" Width="154" Height="76" Margin="0,0,0,9" IsHitTestVisible="False">
+                            <Viewbox Stretch="Uniform" Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}">
+                                <Canvas Width="154" Height="76">
+                                    <Path Data="M1 40 C30 40 39 65 55 50 S73 1 92 26 S120 59 153 35"
+                                          Stroke="{DynamicResource WaveTintBrush}" Opacity=".35" StrokeThickness="2"/>
+                                    <Path Data="M1 38 C23 33 36 11 58 36 S87 71 108 42 S132 31 153 37"
+                                          Stroke="{DynamicResource WaveTintBrush}" Opacity=".40" StrokeThickness="2"/>
+                                    <Path Data="M1 39 C34 50 46 2 73 36 S94 58 117 40 S137 35 153 38"
+                                          Stroke="{DynamicResource WaveTintBrush}" Opacity=".50" StrokeThickness="2"/>
+                                    <Path Stroke="{DynamicResource TealBrush}" StrokeThickness="3.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M5 37 v3 M13 35 v7 M21 31 v15 M29 26 v25 M37 30 v17 M45 33 v11 M53 26 v25 M61 17 v43 M69 7 v63 M77 17 v43 M85 30 v17 M93 33 v11 M101 24 v29 M109 18 v41 M117 25 v27 M125 32 v13 M133 34 v9 M141 36 v5 M149 37 v3"/>
+                                </Canvas>
+                            </Viewbox>
+                            <controls:VoiceMeter BarBrush="{DynamicResource TealBrush}" Active="{Binding IsVoiceActive}" Level="{Binding CurrentAudioLevel, Mode=OneWay}"
+                                                 Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                        </Grid>
+                        <TextBlock VerticalAlignment="Bottom" Text="{Binding GeneralVm.VoiceInputSummary}" Style="{StaticResource Detail}" Margin="0,0,0,4"/>
+                    </Grid>
+                </Border>
+                <Border Grid.Row="2" Style="{StaticResource Panel}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,9">
+                            <resources:Icon Kind="Volume" Size="20" VerticalAlignment="Center" Foreground="{DynamicResource LinkBrush}"/>
+                            <TextBlock Style="{StaticResource Heading}" Text="语音输入" Margin="9,0,0,0"/>
+                        </StackPanel>
+                        <DockPanel MinHeight="39" >
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.SendEnterAfterInsert, Mode=TwoWay}" AutomationProperties.Name="识别后自动回车"/>
+                            <TextBlock Text="识别后自动回车" Style="{StaticResource Label}"/>
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Label}" Text="单次听写时长上限" Margin="0,9,0,10"/>
+                        <ListBox Style="{StaticResource SegmentedListBoxStyle}" AutomationProperties.Name="单次听写时长上限"
+                                 ItemsSource="{Binding GeneralVm.VoiceAutoStopOptions}" SelectedItem="{Binding GeneralVm.VoiceAutoStopMinutes, Mode=TwoWay}">
+                            <ListBox.ItemContainerStyle>
+                                <Style TargetType="ListBoxItem" BasedOn="{StaticResource SegmentedItemStyle}">
+                                    <Setter Property="Padding" Value="2,4"/>
+                                </Style>
+                            </ListBox.ItemContainerStyle>
+                            <ListBox.ItemTemplate>
+                                <DataTemplate><TextBlock Text="{Binding StringFormat={}{0} 分钟}" FontSize="12.5"/></DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <Border Style="{StaticResource Rule}" Margin="0,21,0,16"/>
+                        <DockPanel>
+                            <TextBlock DockPanel.Dock="Left" Text="语音热词" Style="{StaticResource Label}" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding GeneralVm.HotwordSummary}" Style="{StaticResource Detail}" Margin="12,0,0,0"
+                                       HorizontalAlignment="Right" ToolTip="{Binding GeneralVm.HotwordSummary}"/>
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,13,0,0">
+                            <Button Style="{StaticResource Action}" Command="{Binding GeneralVm.EditHotwordsCommand}" ToolTip="{Binding GeneralVm.HotwordFilePath}">
+                                <StackPanel Orientation="Horizontal">
+                                    <resources:Icon Kind="Edit" Size="15" VerticalAlignment="Center"/>
+                                    <TextBlock Text="编辑热词" Margin="6,0,0,0"/>
+                                </StackPanel>
+                            </Button>
+                            <Button Command="{Binding GeneralVm.ReloadHotwordsCommand}" Margin="10,0,0,0" ToolTip="将修改后的热词应用于听写">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource Action}">
+                                        <Setter Property="Content" Value="重新加载"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding GeneralVm.IsReloadingHotwords}" Value="True">
+                                                <Setter Property="IsEnabled" Value="False"/>
+                                                <Setter Property="Content" Value="加载中…"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
                             </Button>
                         </StackPanel>
-                    </Grid>
-
-                    <Border Grid.Column="1" Width="1" Background="#1AFFFFFF" Margin="24,4"/>
-
-                    <!-- 右：语音听写 -->
-                    <StackPanel Grid.Column="2" Margin="24,0,0,0" VerticalAlignment="Center">
-                        <Grid Margin="2,0,2,10">
-                            <TextBlock Text="语音听写" Foreground="{StaticResource StageMutedBrush}" FontSize="11.5" VerticalAlignment="Center"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                <Ellipse Width="6" Height="6" VerticalAlignment="Center"
-                                         Fill="{Binding GeneralVm.VoiceInputReady, Converter={StaticResource StageAttentionBrush}, ConverterParameter=True}"/>
-                                <TextBlock Text="{Binding GeneralVm.VoiceInputStatusText}" Foreground="{StaticResource StageSoftBrush}" FontSize="11.5"
-                                           Margin="6,0,0,0" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Grid>
-
-                        <!-- 玻璃胶囊：和屏幕上的听写浮层同一套材质（浅色玻璃压在深色底上）。
-                             里面的音量条是真数据：只有正在听的时候才动。 -->
-                        <Grid Height="56">
-                            <Rectangle RadiusX="28" RadiusY="28">
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#2EFFFFFF" Offset="0"/>
-                                        <GradientStop Color="#17FFFFFF" Offset="0.5"/>
-                                        <GradientStop Color="#0DFFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <Rectangle RadiusX="28" RadiusY="28">
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#267FD8FF" Offset="0"/>
-                                        <GradientStop Color="#007FD8FF" Offset="0.5"/>
-                                        <GradientStop Color="#26B69CFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <Rectangle RadiusX="28" RadiusY="28">
-                                <Rectangle.Fill>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                        <GradientStop Color="#2EFFFFFF" Offset="0"/>
-                                        <GradientStop Color="#00FFFFFF" Offset="0.5"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Fill>
-                            </Rectangle>
-                            <Rectangle RadiusX="27.5" RadiusY="27.5" StrokeThickness="1">
-                                <Rectangle.Stroke>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                        <GradientStop Color="#B3FFFFFF" Offset="0"/>
-                                        <GradientStop Color="#2EFFFFFF" Offset="0.5"/>
-                                        <GradientStop Color="#66FFFFFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Stroke>
-                            </Rectangle>
-                            <Rectangle RadiusX="26.5" RadiusY="26.5" Margin="1.5" StrokeThickness="1">
-                                <Rectangle.Stroke>
-                                    <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-                                        <GradientStop Color="#407FD8FF" Offset="0"/>
-                                        <GradientStop Color="#007FD8FF" Offset="0.5"/>
-                                        <GradientStop Color="#40B69CFF" Offset="1"/>
-                                    </LinearGradientBrush>
-                                </Rectangle.Stroke>
-                            </Rectangle>
-
-                            <Grid Margin="8,0,20,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="40"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Grid Width="40" Height="40" VerticalAlignment="Center">
-                                    <Ellipse Fill="#26FFFFFF"/>
-                                    <Ellipse StrokeThickness="1">
-                                        <Ellipse.Stroke>
-                                            <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
-                                                <GradientStop Color="#B3FFFFFF" Offset="0"/>
-                                                <GradientStop Color="#22FFFFFF" Offset="1"/>
-                                            </LinearGradientBrush>
-                                        </Ellipse.Stroke>
-                                    </Ellipse>
-                                    <resources:Icon Kind="Microphone" Size="19" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                    Foreground="{Binding GeneralVm.VoiceInputReady, Converter={StaticResource StageAttentionBrush}, ConverterParameter=True}"/>
-                                </Grid>
-                                <controls:VoiceMeter Grid.Column="1" Height="28" Margin="14,0" VerticalAlignment="Center"
-                                                     Level="{Binding CurrentAudioLevel, Mode=OneWay}"
-                                                     Active="{Binding IsVoiceActive, Mode=OneWay}"/>
-                                <StackPanel Grid.Column="2" VerticalAlignment="Center" MinWidth="42">
-                                    <TextBlock Text="正在听" Foreground="#8CFFC0" FontSize="13" FontWeight="Medium"
-                                               Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                    <TextBlock Text="{Binding GeneralVm.VoiceInputStatusText}" Foreground="#FFFFFF" FontSize="13" FontWeight="Medium"
-                                               Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}, ConverterParameter=Inverse}"/>
-                                </StackPanel>
-                            </Grid>
-                        </Grid>
-
-                        <TextBlock Text="{Binding GeneralVm.VoiceInputSummary}" Foreground="{StaticResource StageMutedBrush}" FontSize="12"
-                                   Margin="4,10,0,0" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock Style="{StaticResource Detail}" Margin="0,10,0,0" Text="每行填写一个词，保存后点「重新加载」。"/>
+                        <TextBlock Style="{StaticResource Detail}" Text="{Binding GeneralVm.HotwordHintLine}" Margin="0,5,0,0"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource WarningTextBrush}"
+                                   Visibility="{Binding GeneralVm.HotwordHintLine, Converter={StaticResource StringToVisibilityConverter}}"/>
                     </StackPanel>
-                </Grid>
-            </Border>
-
-            <!-- ── 常用设置 ── -->
-            <TextBlock Text="常用设置" Style="{DynamicResource SectionTitleStyle}" Margin="2,22,0,10"/>
-
-            <Border Background="{StaticResource PanelBrush}" BorderBrush="{StaticResource PanelBorderBrush}" BorderThickness="1" CornerRadius="14">
-                <StackPanel>
-
-                    <!-- 启动与窗口 -->
-                    <Border Padding="20,14">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="124"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="启动与窗口" Style="{StaticResource GroupNameStyle}"/>
-                            <StackPanel Grid.Column="1">
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="StartupLabel" Text="开机自动启动" Style="{StaticResource RowLabelStyle}"/>
-                                    <TextBlock Grid.Column="1" Text="登录后自动运行，不弹 UAC。" Style="{StaticResource RowDescStyle}"/>
-                                    <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
-                                              IsChecked="{Binding GeneralVm.LaunchAtStartup, Mode=TwoWay}"
-                                              AutomationProperties.Name="开机自动启动"
-                                              AutomationProperties.LabeledBy="{Binding ElementName=StartupLabel}"/>
-                                </Grid>
-                                <!-- 开机自启操作的结果提示：只有出过事才有内容。 -->
-                                <TextBlock Text="{Binding GeneralVm.StartupHint}" Style="{StaticResource RowNoteStyle}"
-                                           Visibility="{Binding GeneralVm.StartupHint, Converter={StaticResource StringToVisibilityConverter}}"/>
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="TrayLabel" Text="关闭窗口时缩到托盘，不退出" Style="{StaticResource RowLabelStyle}"/>
-                                    <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
-                                              IsChecked="{Binding GeneralVm.MinimizeToTrayOnClose, Mode=TwoWay}"
-                                              AutomationProperties.Name="关闭窗口时缩到托盘"
-                                              AutomationProperties.LabeledBy="{Binding ElementName=TrayLabel}"/>
-                                </Grid>
+                </Border>
+                <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Panel}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,9">
+                            <resources:Icon Kind="Power" Size="20" VerticalAlignment="Center" Foreground="{DynamicResource LinkBrush}"/>
+                            <TextBlock Style="{StaticResource Heading}" Text="启动与反馈" Margin="9,0,0,0"/>
+                        </StackPanel>
+                        <DockPanel MinHeight="39" >
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.LaunchAtStartup, Mode=TwoWay}" AutomationProperties.Name="开机自动启动"/>
+                            <TextBlock Text="开机自动启动" Style="{StaticResource Label}"/>
+                        </DockPanel>
+                        <TextBlock Text="{Binding GeneralVm.StartupHint}" Style="{StaticResource Detail}" TextWrapping="Wrap" Foreground="{DynamicResource WarningTextBrush}"
+                                   Visibility="{Binding GeneralVm.StartupHint, Converter={StaticResource StringToVisibilityConverter}}"/>
+                        <DockPanel MinHeight="39" >
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.MinimizeToTrayOnClose, Mode=TwoWay}" AutomationProperties.Name="关闭窗口时最小化到托盘"/>
+                            <TextBlock Text="关闭窗口时最小化到托盘" Style="{StaticResource Label}"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Rule}"/>
+                        <DockPanel MinHeight="39" >
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.ShowActionFeedback, Mode=TwoWay}" AutomationProperties.Name="按键操作提示"/>
+                            <TextBlock Text="按键操作提示" Style="{StaticResource Label}"/>
+                        </DockPanel>
+                        <DockPanel MinHeight="39" IsEnabled="{Binding GeneralVm.ShowActionFeedback}" Margin="16,0,0,0">
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.ShowSuccessActionFeedback, Mode=TwoWay}" AutomationProperties.Name="操作成功时也提示"/>
+                            <TextBlock Text="操作成功时也提示" Style="{StaticResource Label}"/>
+                        </DockPanel>
+                        <Border Style="{StaticResource Rule}"/>
+                        <DockPanel MinHeight="52" >
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.VerboseProtocolLogging, Mode=TwoWay}" AutomationProperties.Name="详细日志"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="详细日志" Style="{StaticResource Label}"/>
+                                <TextBlock Text="排查蓝牙问题时记录通信细节。" Style="{StaticResource Detail}" Margin="0,3,10,0"/>
                             </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <Border Style="{StaticResource GroupDividerStyle}"/>
-
-                    <!-- 提示与日志 -->
-                    <Border Padding="20,14">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="124"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="提示与日志" Style="{StaticResource GroupNameStyle}"/>
-                            <StackPanel Grid.Column="1">
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="FeedbackLabel" Text="按键后弹出提示" Style="{StaticResource RowLabelStyle}"/>
-                                    <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
-                                              IsChecked="{Binding GeneralVm.ShowActionFeedback, Mode=TwoWay}"
-                                              AutomationProperties.Name="按键后弹出提示"
-                                              AutomationProperties.LabeledBy="{Binding ElementName=FeedbackLabel}"/>
-                                </Grid>
-                                <!-- 「成功的也提示」只在开了按键提示时有意义：关掉上一项时整行变淡。 -->
-                                <Grid>
-                                    <Grid.Style>
-                                        <Style TargetType="Grid">
-                                            <Setter Property="Margin" Value="0,2"/>
-                                            <Setter Property="MinHeight" Value="36"/>
-                                            <Style.Triggers>
-                                                <DataTrigger Binding="{Binding GeneralVm.ShowActionFeedback}" Value="False">
-                                                    <Setter Property="Opacity" Value="0.45"/>
-                                                </DataTrigger>
-                                            </Style.Triggers>
-                                        </Style>
-                                    </Grid.Style>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="SuccessFeedbackLabel" Text="成功的也提示" Style="{StaticResource RowLabelStyle}"/>
-                                    <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
-                                              IsChecked="{Binding GeneralVm.ShowSuccessActionFeedback, Mode=TwoWay}"
-                                              IsEnabled="{Binding GeneralVm.ShowActionFeedback}"
-                                              AutomationProperties.Name="成功的也提示"
-                                              AutomationProperties.LabeledBy="{Binding ElementName=SuccessFeedbackLabel}"/>
-                                </Grid>
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="VerboseLogLabel" Text="详细日志" Style="{StaticResource RowLabelStyle}"/>
-                                    <TextBlock Grid.Column="1" Text="记录蓝牙协议细节，排障时再开。" Style="{StaticResource RowDescStyle}"/>
-                                    <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
-                                              IsChecked="{Binding GeneralVm.VerboseProtocolLogging, Mode=TwoWay}"
-                                              AutomationProperties.Name="详细日志"
-                                              AutomationProperties.LabeledBy="{Binding ElementName=VerboseLogLabel}"/>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <Border Style="{StaticResource GroupDividerStyle}"/>
-
-                    <!-- 语音输入 -->
-                    <Border Padding="20,14">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="124"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="语音输入" Style="{StaticResource GroupNameStyle}"/>
-                            <StackPanel Grid.Column="1">
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="VoiceEnterLabel" Text="识别后自动发送回车" Style="{StaticResource RowLabelStyle}"/>
-                                    <CheckBox Grid.Column="2" Style="{StaticResource SwitchCheckBoxStyle}" VerticalAlignment="Center"
-                                              IsChecked="{Binding GeneralVm.SendEnterAfterInsert, Mode=TwoWay}"
-                                              AutomationProperties.Name="识别后自动发送回车"
-                                              AutomationProperties.LabeledBy="{Binding ElementName=VoiceEnterLabel}"/>
-                                </Grid>
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="VoiceDurationLabel" Text="单次语音最长时长" Style="{StaticResource RowLabelStyle}"/>
-                                    <ListBox Grid.Column="2" Width="330" VerticalAlignment="Center" Style="{StaticResource SegmentedListBoxStyle}"
-                                             AutomationProperties.Name="语音自动停止时长"
-                                             AutomationProperties.LabeledBy="{Binding ElementName=VoiceDurationLabel}"
-                                             ItemsSource="{Binding GeneralVm.VoiceAutoStopOptions}"
-                                             SelectedItem="{Binding GeneralVm.VoiceAutoStopMinutes, Mode=TwoWay}">
-                                        <ListBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding StringFormat={}{0} 分钟}" VerticalAlignment="Center"/>
-                                            </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-
-                    <Border Style="{StaticResource GroupDividerStyle}"/>
-
-                    <!-- 语音热词 -->
-                    <Border Padding="20,14">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="124"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="语音热词" Style="{StaticResource GroupNameStyle}"/>
-                            <StackPanel Grid.Column="1">
-                                <Grid Margin="0,2" MinHeight="36">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="每行一个词" Style="{StaticResource RowLabelStyle}"/>
-                                    <TextBlock Grid.Column="1" Text="建议 50 个以内。" Style="{StaticResource RowDescStyle}"/>
-                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button Content="编辑热词"
-                                                Command="{Binding GeneralVm.EditHotwordsCommand}"
-                                                AutomationProperties.Name="编辑热词清单"
-                                                ToolTip="{Binding GeneralVm.HotwordFilePath}"/>
-                                        <Button Content="重新加载" Margin="8,0,0,0" MinWidth="76"
-                                                Command="{Binding GeneralVm.ReloadHotwordsCommand}"
-                                                AutomationProperties.Name="重新加载热词"
-                                                ToolTip="改完文件点这里，不用重启">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                                    <Style.Triggers>
-                                                        <!-- 重建引擎约三秒：这期间按钮改成「重建中…」，比只变灰更明确 -->
-                                                        <DataTrigger Binding="{Binding GeneralVm.IsReloadingHotwords}" Value="True">
-                                                            <Setter Property="IsEnabled" Value="False"/>
-                                                            <Setter Property="Content" Value="重建中…"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Button.Style>
-                                        </Button>
-                                    </StackPanel>
-                                </Grid>
-                                <Grid Margin="0,1,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="216"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding GeneralVm.HotwordSummary}" Style="{StaticResource RowDescStyle}"
-                                               ToolTip="{Binding GeneralVm.HotwordSummary}"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding GeneralVm.HotwordHintLine}"
-                                               FontSize="12" Foreground="{StaticResource NoteBrush}" VerticalAlignment="Center"
-                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
-                                               ToolTip="{Binding GeneralVm.HotwordHintLine}"
-                                               Visibility="{Binding GeneralVm.HotwordHintLine, Converter={StaticResource StringToVisibilityConverter}}"/>
-                                </Grid>
-                            </StackPanel>
-                        </Grid>
-                    </Border>
-                </StackPanel>
+                        </DockPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Border Style="{StaticResource Panel}" Padding="20,12" Margin="0,16,0,0">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Link}" Command="{Binding GeneralVm.GoToPermissionsCommand}">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="查看详情"/>
+                            <resources:Icon Kind="ArrowRight" Size="15" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <resources:Icon Kind="Shield" Size="18" Foreground="{DynamicResource SecondaryTextBrush}" VerticalAlignment="Center"/>
+                    <TextBlock Text="权限与驱动" FontWeight="SemiBold" Style="{StaticResource Label}" Margin="10,0,20,0"/>
+                    <Ellipse Width="7" Height="7" Fill="{Binding GeneralVm.PermissionsReady, Converter={StaticResource ReadyDot}, ConverterParameter=True}" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding GeneralVm.PermissionsSummary}" ToolTip="{Binding GeneralVm.PermissionsSummary}" Style="{StaticResource Detail}"/>
+                </DockPanel>
             </Border>
         </StackPanel>
     </ScrollViewer>

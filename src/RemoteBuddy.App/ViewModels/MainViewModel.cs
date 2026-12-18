@@ -329,7 +329,27 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private static string GetPhraseRoutingSource(ulong address) => $"hid:{address:X12}";
 
     [ObservableProperty]
-    private string _currentTitle = "Remote Buddy (Windows)";
+    private string _currentTitle = "遥控搭子";
+
+    public bool UseDarkTheme
+    {
+        get => _configService.Current.UseDarkTheme;
+        set
+        {
+            if (UseDarkTheme == value) return;
+            _configService.Update(cfg => cfg.UseDarkTheme = value);
+            if (System.Windows.Application.Current is { } app)
+                Resources.UiTheme.Apply(app, value);
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(UseLightTheme));
+        }
+    }
+
+    public bool UseLightTheme
+    {
+        get => !UseDarkTheme;
+        set { if (value) UseDarkTheme = false; }
+    }
 
     [ObservableProperty]
     private string _activePageName = "General";

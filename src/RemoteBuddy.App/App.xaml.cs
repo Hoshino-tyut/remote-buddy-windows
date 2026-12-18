@@ -254,8 +254,7 @@ public partial class App : Application
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
         _configService = new ConfigService();
-        // 界面固定浅色外观：不再读颜色模式配置，也不随系统切换。
-        RemoteBuddy.App.Resources.UiTheme.Apply(this);
+        RemoteBuddy.App.Resources.UiTheme.Apply(this, _configService.Current.UseDarkTheme);
 
         // 协议级明细（蓝牙 + ETW）默认不写盘，一天能刷上万行。排障时在通用页打开。
         AppLogger.QuietProtocolLogs = !_configService.Current.VerboseProtocolLogging;
@@ -821,6 +820,10 @@ public partial class App : Application
         failures.AddRange(LayOutWindow("操作反馈", () => new ActionFeedbackWindow(), size));
         failures.AddRange(LayOutWindow("语音浮层", () => new VoiceHudWindow(), size));
         failures.AddRange(LayOutWindow("下载模型", () => new ModelDownloadWindow(), size));
+        RemoteBuddy.App.Resources.UiTheme.Apply(this, dark: true);
+        failures.AddRange(LayOutWindow("深色主窗口", () => new MainWindow(), size));
+        failures.AddRange(LayOutWindow("深色首次引导", () => new OnboardingWindow(), size));
+        failures.AddRange(LayOutWindow("深色检测遥控器", () => new NewRemoteProbeWindow(), size));
 
         foreach (string failure in failures)
         {

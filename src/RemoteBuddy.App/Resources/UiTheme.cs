@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Windows;
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using System.Windows.Data;
 using System.Windows.Media;
@@ -12,10 +13,7 @@ internal static class UiTheme
 {
     private static readonly Dictionary<string, string> LightColors = new(StringComparer.OrdinalIgnoreCase)
     {
-        // ── macOS 浅色外观的系统色 ──
-        // 窗口底色 #F5F5F7  侧栏 #ECECEC  卡片 #FFFFFF
-        // 文字主色 #1D1D1F  次要 #6E6E73  分割线 #D1D1D6
-        // 强调蓝 #007AFF（macOS 浅色系统蓝）  悬停 #E5E5EA
+        // 旧页面以深色值索引的调色板。
         ["#1E1C1E"] = "#F5F5F7", ["#2A282A"] = "#ECECEC", ["#323034"] = "#FFFFFF",
         ["#0A84FF"] = "#007AFF", ["#F5F5F7"] = "#1D1D1F", ["#98989D"] = "#6E6E73",
         ["#3A383C"] = "#D1D1D6", ["#3A3A3C"] = "#E5E5EA",
@@ -75,116 +73,65 @@ internal static class UiTheme
         ["#AB94FF"] = "#653DAA", ["#372951"] = "#F0E8FF"
     };
 
-    private static readonly Dictionary<string, string> SharedColors = new()
+    private static readonly Dictionary<string, (string Light, string Dark)> Colors = new()
     {
-        // ── macOS 风格配色 ──
-        // 深色模式：中性灰黑底（带轻微蓝调，比纯灰更耐看）+ 蓝色强调色。
-        // 这套取值参照 macOS 深色外观的系统色：
-        //   窗口底色    #1E1C1E  侧栏 #2A282A  卡片 #323034
-        //   文字主色    #F5F5F7  次要 #98989D  分割线 #3A383C
-        //   强调蓝      #0A84FF（macOS 系统蓝）
-        //   悬停        #3A3A3C（macOS 控件悬停灰）
-        ["PrimaryBackgroundBrush"] = "#1E1C1E",
-        ["SidebarBackgroundBrush"] = "#2A282A",
-        ["CardBackgroundBrush"] = "#323034",
-        ["AccentColorBrush"] = "#0A84FF",
-        ["PrimaryTextBrush"] = "#F5F5F7",
-        ["SecondaryTextBrush"] = "#98989D",
-        ["BorderColorBrush"] = "#3A383C",
-        ["ButtonHoverBrush"] = "#3A3A3C",
-
-        // 控件语义色：按钮、输入框、链接悬停。
-        // 单独定义而不是复用卡片色 —— 控件需要比卡片略亮一档才有层次。
-        ["ControlBackgroundBrush"] = "#3A3A3C",
-        ["InputBackgroundBrush"] = "#262427",
-        ["AccentHoverBrush"] = "#409CFF",
-
-        // 控件描边：macOS 的输入框、下拉框、按钮都靠这一条细边勾轮廓，
-        // 比卡片分割线略亮一档，浅色下是中性浅灰。
-        ["ControlBorderBrush"] = "#48484A",
-
-        // 侧栏选中项：macOS 是整行铺系统蓝（浅色 #007AFF / 深色 #0A84FF），
-        // 这里的深色值会被浅色映射自动换成 #007AFF。
-        ["NavActiveBackgroundBrush"] = "#0A84FF",
-
-        // 列表选中行的底色：**淡色**，不是整块实心强调蓝。
-        // 实心蓝会跟列表项模板里的文字颜色打架 —— 模板里普遍给标题写了
-        // PrimaryTextBrush、给副标题写了 SecondaryTextBrush，用户一选中，
-        // 蓝底上就是黑字/灰字，直接看不清。淡色底不需要改任何模板，
-        // 文字色保持不变也始终有对比度。
-        ["SelectionTintBrush"] = "#2E0A84FF",
-        ["SelectionTintBorderBrush"] = "#660A84FF",
-
-        // 语义色：成功 / 警告 / 错误。文字用它，浅色模式下要压深才在白底上看得清，
-        // 具体对应值写在下面 LightColors 里。
-        ["SuccessTextBrush"] = "#30D158",
-        ["WarningTextBrush"] = "#FF9F0A",
-        ["DangerTextBrush"] = "#FF453A",
-
-        // 语音提示浮层的银灰材质。
-        // 它悬在任意桌面内容之上，所以自己带一套中性银灰 —— 不透明的银灰比半透明
-        // 更稳：透明窗口里再叠半透明，投影边缘容易露出一圈方形底。
-        ["HudBackgroundBrush"] = "#35353A",
-        ["HudBorderBrush"] = "#56565C",
-
-        // 音频波形柱：电子绿。深色下用纯亮绿，浅色下压深一档，
-        // 否则荧光绿压在浅银灰上几乎看不见。
-        ["AudioWaveBrush"] = "#00FF41"
+        ["PrimaryBackgroundBrush"] = ("#F4F7FB", "#14191F"),
+        ["SidebarBackgroundBrush"] = ("#EDF2F8", "#181E26"),
+        ["CardBackgroundBrush"] = ("#FFFFFF", "#1E2630"),
+        ["AccentColorBrush"] = ("#2264D7", "#3578E8"),
+        ["PrimaryTextBrush"] = ("#172742", "#EDF3FB"),
+        ["SecondaryTextBrush"] = ("#566982", "#A7B7CB"),
+        ["BorderColorBrush"] = ("#DFE6F0", "#303B49"),
+        ["ButtonHoverBrush"] = ("#E6EDF7", "#303D4F"),
+        ["ControlBackgroundBrush"] = ("#EFF3F9", "#263343"),
+        ["InputBackgroundBrush"] = ("#FFFFFF", "#18212B"),
+        ["AccentHoverBrush"] = ("#1655B6", "#4586EC"),
+        ["ControlBorderBrush"] = ("#CAD5E2", "#48586D"),
+        ["NavActiveBackgroundBrush"] = ("#FFFFFF", "#2A384C"),
+        ["NavActiveTextBrush"] = ("#FFFFFF", "#FFFFFF"),
+        ["NavTransparentBrush"] = ("#00FFFFFF", "#00FFFFFF"),
+        ["SelectionTintBrush"] = ("#DBEBFF", "#273F61"),
+        ["SelectionTintBorderBrush"] = ("#96BBED", "#4567A4"),
+        ["SuccessTextBrush"] = ("#097457", "#56DBB1"),
+        ["WarningTextBrush"] = ("#94500B", "#FFBC6D"),
+        ["DangerTextBrush"] = ("#BF3049", "#FF8494"),
+        ["HudBackgroundBrush"] = ("#E9E9EC", "#35353A"),
+        ["HudBorderBrush"] = ("#CBCBD1", "#56565C"),
+        ["AudioWaveBrush"] = ("#0D9883", "#54E8BD"),
+        ["LinkBrush"] = ("#185DC8", "#88BCFF"),
+        ["BluePanelBrush"] = ("#E2EEFF", "#1C304C"),
+        ["TealPanelBrush"] = ("#DAF4F1", "#153835"),
+        ["TealBrush"] = ("#087A73", "#5DDFCB"),
+        ["RingBrush"] = ("#84B4FA", "#4E8FDD"),
+        ["QuietBrush"] = ("#697E99", "#92A7BF"),
+        ["WaveTintBrush"] = ("#24B6A7", "#39DDC7"),
+        ["SoftBlueBrush"] = ("#DCE9FC", "#233B59"),
+        ["BannerBrush"] = ("#FFF1DC", "#392E24"),
+        ["BannerEdgeBrush"] = ("#F4DAAE", "#634C37"),
+        ["SwitchOffBrush"] = ("#B9C6D6", "#526278"),
+        ["GlassWhiteBrush"] = ("#B0FFFFFF", "#1CFFFFFF"),
     };
 
-    /// <summary>
-    /// 少数语义色在浅色和深色里取同一个值，不能参与明暗映射。
-    /// 目前只有一样：侧栏选中项的文字——它永远是白字压在系统蓝上。
-    /// 如果丢进上面那两张表，浅色模式下会被映射成深色字，蓝底深字就看不清了。
-    /// </summary>
-    private static readonly Dictionary<string, string> FixedColors = new()
-    {
-        ["NavActiveTextBrush"] = "#FFFFFF",
-        // 未选中项没有底色，用全透明（自带无限透明黑，不影响点击）
-        ["NavTransparentBrush"] = "#00000000"
-    };
+    // Keep each dictionary independent. A preview or test may use a separate dispatcher.
+    private static readonly ConditionalWeakTable<ResourceDictionary, Dictionary<string, ThemeColor>> Sources = new();
 
-    private static readonly Dictionary<string, ThemeColor> ColorSources = new();
-
-    /// <summary>
-    /// 主题色定义的全部资源键。
-    /// 给「资源键对账」测试用：XAML 里 {DynamicResource 某个键} 写错名字时，
-    /// 编译期不报错、运行到那个控件才静默失效（不是崩，是颜色/样式莫名不出），
-    /// 所以需要一个清单兜住拼写。
-    /// </summary>
     internal static IEnumerable<string> AllResourceKeys =>
-        LightColors.Keys.Select(ResourceKey)
-            .Concat(SharedColors.Keys)
-            .Concat(FixedColors.Keys);
+        LightColors.Keys.Select(ResourceKey).Concat(Colors.Keys);
 
-    /// <summary>
-    /// 界面固定浅色外观：启动时把浅色这一套写进应用资源，之后不再跟随系统，也不提供切换。
-    /// </summary>
-    internal static void Apply(Application application)
+    internal static void Apply(Application application, bool dark = false)
     {
-#pragma warning disable WPF0001 // Use the WPF Fluent light palette for native controls and window chrome.
-        application.ThemeMode = ThemeMode.Light;
+#pragma warning disable WPF0001
+        application.ThemeMode = dark ? ThemeMode.Dark : ThemeMode.Light;
 #pragma warning restore WPF0001
-
-        FillResources(application.Resources);
+        FillResources(application.Resources, dark);
     }
 
-    /// <summary>
-    /// 把固定浅色主题的全部主题色写进任意资源字典。
-    ///
-    /// 和 <see cref="Apply"/> 分开的原因：界面测试不能创建 Application 实例，
-    /// 否则 Application.Current 会被绑到某条测试线程上，之后别的测试在另一条
-    /// 线程里解析 DynamicResource 就会撞线程亲和校验。测试改用这条入口，
-    /// 往自己的字典里灌颜色，全程不碰进程级全局状态。
-    /// </summary>
-    internal static void FillResources(ResourceDictionary resources)
+    internal static void FillResources(ResourceDictionary resources, bool useDark = false)
     {
         foreach (var (dark, light) in LightColors)
-            UpdateBrush(resources, ResourceKey(dark), light);
-        foreach (var (key, dark) in SharedColors)
-            UpdateBrush(resources, key, ResolveColor(dark));
-        foreach (var (key, value) in FixedColors)
-            UpdateBrush(resources, key, value);
+            UpdateBrush(resources, ResourceKey(dark), useDark ? dark : light);
+        foreach (var (key, pair) in Colors)
+            UpdateBrush(resources, key, useDark ? pair.Dark : pair.Light);
     }
 
     internal static Brush Brush(string dark)
@@ -199,21 +146,18 @@ internal static class UiTheme
 
     private static string ResourceKey(string color) => $"Palette_{color[1..].ToUpperInvariant()}";
 
-    // 界面恒为浅色：共用色里的深色基准值一律换成浅色表里的对应值。
-    private static string ResolveColor(string dark) =>
-        LightColors.TryGetValue(dark, out string? light) ? light : dark;
-
     private static void UpdateBrush(ResourceDictionary resources, string key, string value)
     {
         var color = (Color)ColorConverter.ConvertFromString(value);
-        if (ColorSources.TryGetValue(key, out var source))
+        var sources = Sources.GetOrCreateValue(resources);
+        if (sources.TryGetValue(key, out var source))
         {
             source.Color = color;
             return;
         }
 
         source = new ThemeColor { Color = color };
-        ColorSources.Add(key, source);
+        sources.Add(key, source);
         var brush = new SolidColorBrush();
         // An expression keeps brushes live even when WPF shares them in templates and bindings.
         BindingOperations.SetBinding(brush, SolidColorBrush.ColorProperty,

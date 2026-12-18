@@ -1,4 +1,4 @@
-﻿<Window x:Class="RemoteBuddy.App.Views.NewRemoteProbeWindow"
+<Window x:Class="RemoteBuddy.App.Views.NewRemoteProbeWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:resources="clr-namespace:RemoteBuddy.App.Resources"
@@ -8,20 +8,16 @@
         Icon="pack://application:,,,/RemoteBuddy.App;component/Resources/app.ico"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
-        resources:MacWindowChrome.IsEnabled="True"
         Background="{DynamicResource PrimaryBackgroundBrush}"
         PreviewKeyDown="OnWindowPreviewKeyDown"
         PreviewKeyUp="OnWindowPreviewKeyUp">
 
-    <!-- 这扇窗故意可拉伸：检测会挂出一堆步骤与日志行，长度事先不可知。
-         主窗口固定尺寸是因为它是定长表单页，别照着主窗口「修掉」这个。 -->
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <controls:MacTitleBar Grid.Row="0" TitleText="检测遥控器"/>
 
         <Grid Grid.Row="1" Margin="24,10,24,20">
             <Grid.RowDefinitions>

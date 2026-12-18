@@ -3,81 +3,62 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        xmlns:vm="clr-namespace:RemoteBuddy.App.ViewModels"
-        xmlns:pages="clr-namespace:RemoteBuddy.App.Views.Pages"
         xmlns:resources="clr-namespace:RemoteBuddy.App.Resources"
-        xmlns:controls="clr-namespace:RemoteBuddy.App.Views.Controls"
         xmlns:converters="clr-namespace:RemoteBuddy.App.Converters"
         mc:Ignorable="d"
-        Title="{Binding CurrentTitle}" ResizeMode="NoResize" Width="1120" Height="760"
-        MinWidth="1120" MaxWidth="1120"
+        Title="{Binding CurrentTitle}" WindowStyle="SingleBorderWindow" ResizeMode="CanResize"
+        Width="1100" Height="736" MinWidth="960" MinHeight="560"
         Icon="pack://application:,,,/RemoteBuddy.App;component/Resources/app.ico"
-        WindowStartupLocation="CenterScreen"
-        resources:MacWindowChrome.IsEnabled="True"
-        Background="{DynamicResource PrimaryBackgroundBrush}">
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
+        Background="{DynamicResource PrimaryBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}">
     <Window.Resources>
-        <!-- ── 墨色导航栏 ──
-             导航栏和内容区一深一浅：左边只管「去哪儿」，右边只管「这里有什么」。
-             颜色全部是本窗口自带的固定值，不动全局主题，
-             所以其它窗口和子页面还是原来的样子。 -->
-        <LinearGradientBrush x:Key="RailBackgroundBrush" StartPoint="0,0" EndPoint="0,1">
-            <GradientStop Color="#1A1D23" Offset="0"/>
-            <GradientStop Color="#101216" Offset="1"/>
-        </LinearGradientBrush>
-        <SolidColorBrush x:Key="RailTextBrush" Color="#A4ABB7"/>
-        <SolidColorBrush x:Key="RailTextActiveBrush" Color="#FFFFFF"/>
-        <SolidColorBrush x:Key="RailActiveBrush" Color="#1FFFFFFF"/>
-        <SolidColorBrush x:Key="RailHoverBrush" Color="#12FFFFFF"/>
-        <SolidColorBrush x:Key="RailTransparentBrush" Color="#00FFFFFF"/>
-        <SolidColorBrush x:Key="RailIndicatorBrush" Color="#4C9BFF"/>
-        <SolidColorBrush x:Key="RailCaptionBrush" Color="#69717F"/>
-        <SolidColorBrush x:Key="RailSignalOnBrush" Color="#4BE38A"/>
-        <SolidColorBrush x:Key="RailSignalOffBrush" Color="#5B6370"/>
-        <SolidColorBrush x:Key="CanvasBrush" Color="#F3F4F6"/>
-
-        <!-- 选中态：底色与文字都按当前页名切换；信号色按「是否连着」切换。 -->
-        <converters:EqualValueToBrushConverter x:Key="RailBackgroundConverter" ActiveBrush="{StaticResource RailActiveBrush}" InactiveBrush="{StaticResource RailTransparentBrush}"/>
-        <converters:EqualValueToBrushConverter x:Key="RailTextConverter" ActiveBrush="{StaticResource RailTextActiveBrush}" InactiveBrush="{StaticResource RailTextBrush}"/>
-        <converters:EqualValueToBrushConverter x:Key="RailSignalConverter" ActiveBrush="{StaticResource RailSignalOnBrush}" InactiveBrush="{StaticResource RailSignalOffBrush}"/>
-
-        <Style x:Key="RailGroupStyle" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="11"/>
-            <Setter Property="FontWeight" Value="Medium"/>
-            <Setter Property="Foreground" Value="{StaticResource RailCaptionBrush}"/>
-            <Setter Property="Margin" Value="12,0,0,6"/>
-        </Style>
-
-        <!-- 导航项：等高 38，圆角 9。悬停只叠一层极淡的白，选中态由按钮自己的底色决定。 -->
-        <Style x:Key="RailItemStyle" TargetType="Button">
-            <Setter Property="Height" Value="38"/>
-            <Setter Property="Margin" Value="0,1"/>
-            <Setter Property="Padding" Value="10,0"/>
-            <Setter Property="BorderThickness" Value="0"/>
+        <converters:EqualValueToBrushConverter x:Key="NavFill" ActiveBrush="{StaticResource NavActiveBackgroundBrush}" InactiveBrush="Transparent"/>
+        <converters:EqualValueToBrushConverter x:Key="NavInk" ActiveBrush="{StaticResource LinkBrush}" InactiveBrush="{StaticResource SecondaryTextBrush}"/>
+        <converters:EqualValueToBrushConverter x:Key="Signal" ActiveBrush="{StaticResource SuccessTextBrush}" InactiveBrush="{StaticResource QuietBrush}"/>
+        <Style x:Key="NavItem" TargetType="Button">
+            <Setter Property="Height" Value="44"/>
+            <Setter Property="Margin" Value="0,2"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="9"/>
-                            <Border x:Name="Hover" Background="{StaticResource RailHoverBrush}" CornerRadius="9" Opacity="0"/>
-                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
-                        </Grid>
+                        <Border x:Name="Frame" CornerRadius="9" Background="{TemplateBinding Background}">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Hover" Property="Opacity" Value="1"/>
+                                <Setter TargetName="Frame" Property="Background" Value="{DynamicResource SoftBlueBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
         </Style>
-
-        <!-- 顶部提示条：琥珀色底，和页面里的白色面板区分开。 -->
+        <Style x:Key="ThemeChoice" TargetType="RadioButton">
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Tile" CornerRadius="7" Background="Transparent" Height="34">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource LinkBrush}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Tile" Property="Background" Value="{DynamicResource CardBackgroundBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource LinkBrush}"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="NoticeBannerStyle" TargetType="Border">
-            <Setter Property="Background" Value="#FFF4E0"/>
-            <Setter Property="BorderBrush" Value="#F1D9A6"/>
+            <Setter Property="Background" Value="{DynamicResource BannerBrush}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BannerEdgeBrush}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
             <Setter Property="Padding" Value="14,9"/>
@@ -87,205 +68,118 @@
 
     <Grid>
         <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="224"/>
+            <ColumnDefinition Width="202"/>
             <ColumnDefinition Width="*"/>
         </Grid.ColumnDefinitions>
-
-        <!-- macOS 窗口外壳：两颗灯靠右（缩小、关闭），整条顶栏可拖动。
-             这个程序不做全屏：灯里没有最大化，双击标题栏也不会撑满，
-             具体在 MacTitleBar 与 MacWindowChrome 里各拦一道。
-             不显示标题文字 —— 设置类窗口靠侧栏里的应用名认路。 -->
-        <controls:MacTitleBar Grid.ColumnSpan="2" VerticalAlignment="Top" Panel.ZIndex="10"/>
-
-        <!-- ── 导航栏 ── -->
-        <Border x:Name="SidebarHost" Grid.Column="0" Background="{StaticResource RailBackgroundBrush}">
-            <Grid>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="*"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <!-- 品牌：图标 + 名字。顶部留 48，避开 40 高的可拖动顶栏。 -->
-                <Grid Grid.Row="0" Margin="18,48,18,0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <Border Width="36" Height="36" CornerRadius="10" VerticalAlignment="Center">
-                        <Image Source="/Resources/app.png" Width="36" Height="36" RenderOptions.BitmapScalingMode="HighQuality"/>
-                    </Border>
-                    <StackPanel Grid.Column="1" Margin="11,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="遥控搭子" FontSize="15.5" FontWeight="SemiBold" Foreground="#FFFFFF"/>
-                        <TextBlock Text="Remote Buddy" FontSize="10.5" Foreground="{StaticResource RailCaptionBrush}" Margin="0,2,0,0"/>
+        <Border x:Name="SidebarHost" Background="{DynamicResource SidebarBackgroundBrush}"
+                BorderBrush="{DynamicResource BorderColorBrush}" BorderThickness="0,0,1,0" Padding="14,0">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" Margin="11,27,0,29" DockPanel.Dock="Top">
+                    <Image Source="/RemoteBuddy.App;component/Resources/app.png" Width="38" Height="38" RenderOptions.BitmapScalingMode="HighQuality"/>
+                    <StackPanel Margin="11,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="遥控搭子" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}"/>
+                        <TextBlock Text="Remote Buddy" FontSize="11.5" Foreground="{DynamicResource SecondaryTextBrush}"/>
                     </StackPanel>
-                </Grid>
-
-                <!-- 导航：两组，「设置」和「关于」。
-                     每一项左边一格 3px 的指示条只在选中时出现，图标列固定 18，
-                     所以文字长度不同，图标也严格纵向对齐。 -->
-                <ScrollViewer Grid.Row="1" Margin="12,24,12,12" VerticalScrollBarVisibility="Auto">
-                    <StackPanel>
-                        <TextBlock Text="设置" Style="{StaticResource RailGroupStyle}"/>
-
-                        <Button Style="{StaticResource RailItemStyle}"
-                                Background="{Binding ActivePageName, Converter={StaticResource RailBackgroundConverter}, ConverterParameter=General}"
-                                Foreground="{Binding ActivePageName, Converter={StaticResource RailTextConverter}, ConverterParameter=General}"
-                                Command="{Binding NavigateCommand}" CommandParameter="General">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="3"/>
-                                    <ColumnDefinition Width="9"/>
-                                    <ColumnDefinition Width="18"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" VerticalAlignment="Center"
-                                        Background="{StaticResource RailIndicatorBrush}"
-                                        Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=General}"/>
-                                <resources:Icon Grid.Column="2" Kind="Settings" Size="17" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="4" Text="通用" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </Grid>
-                        </Button>
-
-                        <Button Style="{StaticResource RailItemStyle}"
-                                Background="{Binding ActivePageName, Converter={StaticResource RailBackgroundConverter}, ConverterParameter=Permissions}"
-                                Foreground="{Binding ActivePageName, Converter={StaticResource RailTextConverter}, ConverterParameter=Permissions}"
-                                Command="{Binding NavigateCommand}" CommandParameter="Permissions">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="3"/>
-                                    <ColumnDefinition Width="9"/>
-                                    <ColumnDefinition Width="18"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" VerticalAlignment="Center"
-                                        Background="{StaticResource RailIndicatorBrush}"
-                                        Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=Permissions}"/>
-                                <resources:Icon Grid.Column="2" Kind="Shield" Size="17" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="4" Text="权限与驱动" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </Grid>
-                        </Button>
-
-                        <Button Style="{StaticResource RailItemStyle}"
-                                Background="{Binding ActivePageName, Converter={StaticResource RailBackgroundConverter}, ConverterParameter=Devices}"
-                                Foreground="{Binding ActivePageName, Converter={StaticResource RailTextConverter}, ConverterParameter=Devices}"
-                                Command="{Binding NavigateCommand}" CommandParameter="Devices">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="3"/>
-                                    <ColumnDefinition Width="9"/>
-                                    <ColumnDefinition Width="18"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" VerticalAlignment="Center"
-                                        Background="{StaticResource RailIndicatorBrush}"
-                                        Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=Devices}"/>
-                                <resources:Icon Grid.Column="2" Kind="Device" Size="17" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="4" Text="遥控器连接" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </Grid>
-                        </Button>
-
-                        <Button Style="{StaticResource RailItemStyle}"
-                                Background="{Binding ActivePageName, Converter={StaticResource RailBackgroundConverter}, ConverterParameter=Mapping}"
-                                Foreground="{Binding ActivePageName, Converter={StaticResource RailTextConverter}, ConverterParameter=Mapping}"
-                                Command="{Binding NavigateCommand}" CommandParameter="Mapping">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="3"/>
-                                    <ColumnDefinition Width="9"/>
-                                    <ColumnDefinition Width="18"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" VerticalAlignment="Center"
-                                        Background="{StaticResource RailIndicatorBrush}"
-                                        Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=Mapping}"/>
-                                <resources:Icon Grid.Column="2" Kind="Keyboard" Size="17" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="4" Text="按键映射" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                            </Grid>
-                        </Button>
-
-                        <TextBlock Text="关于" Style="{StaticResource RailGroupStyle}" Margin="12,18,0,6"/>
-
-                        <Button Style="{StaticResource RailItemStyle}"
-                                AutomationProperties.Name="关于"
-                                Background="{Binding ActivePageName, Converter={StaticResource RailBackgroundConverter}, ConverterParameter=About}"
-                                Foreground="{Binding ActivePageName, Converter={StaticResource RailTextConverter}, ConverterParameter=About}"
-                                Command="{Binding NavigateCommand}" CommandParameter="About">
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="3"/>
-                                    <ColumnDefinition Width="9"/>
-                                    <ColumnDefinition Width="18"/>
-                                    <ColumnDefinition Width="10"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <Border Grid.Column="0" Width="3" Height="16" CornerRadius="1.5" VerticalAlignment="Center"
-                                        Background="{StaticResource RailIndicatorBrush}"
-                                        Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=About}"/>
-                                <resources:Icon Grid.Column="2" Kind="Info" Size="17" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="4" Text="关于" FontSize="13.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                <!-- 有新版本时亮一个红点标签，点进关于页就能直接下载 -->
-                                <Border Grid.Column="5" VerticalAlignment="Center" HorizontalAlignment="Right"
-                                        Margin="6,0,0,0" Padding="6,1" CornerRadius="7"
-                                        Background="#FF5A52"
-                                        ToolTip="有新版本可以下载"
-                                        Visibility="{Binding AboutVm.UpdateAvailable, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <TextBlock Text="新" FontSize="10" FontWeight="SemiBold" Foreground="White"/>
-                                </Border>
-                            </Grid>
-                        </Button>
-                    </StackPanel>
-                </ScrollViewer>
-
-                <!-- 底部设备卡：连着哪台遥控器、麦克风现在有没有声音。
-                     图标绿 = 连着，条子在动 = 在听；「正在听」三个字只在听写时出现。 -->
-                <Border Grid.Row="2" Margin="12,0,12,16" Padding="12,11" CornerRadius="12"
-                        Background="#14FFFFFF" BorderBrush="#16FFFFFF" BorderThickness="1"
-                        ToolTip="{Binding EtwIndicatorText}">
-                    <StackPanel>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,20">
+                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="About"
+                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=About}"
+                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=About}">
                         <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <Ellipse Width="7" Height="7" VerticalAlignment="Center"
-                                     Fill="{Binding IsConnected, Converter={StaticResource RailSignalConverter}, ConverterParameter=True}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding ConnectedDeviceName}" Margin="8,0,0,0"
-                                       FontSize="12.5" Foreground="#E8FFFFFF" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis"/>
+                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=About}"/>
+                            <resources:Icon Kind="Info" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="关于" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
+                            <Ellipse Width="7" Height="7" Fill="{DynamicResource LinkBrush}" HorizontalAlignment="Right" Margin="0,0,14,0"
+                                     Visibility="{Binding AboutVm.UpdateAvailable, Converter={StaticResource BoolToVisibilityConverter}}"/>
                         </Grid>
-                        <Grid Margin="0,10,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto"/>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <resources:Icon Kind="Microphone" Size="15" VerticalAlignment="Center"
-                                            Foreground="{Binding IsConnected, Converter={StaticResource RailSignalConverter}, ConverterParameter=True}"/>
-                            <ProgressBar Grid.Column="1" Margin="9,0" Height="4" VerticalAlignment="Center"
-                                         Value="{Binding CurrentAudioLevel, Mode=OneWay}" Minimum="0" Maximum="1"
-                                         Background="#26FFFFFF" Foreground="{StaticResource RailSignalOnBrush}" BorderThickness="0"/>
-                            <TextBlock Grid.Column="2" Text="正在听" FontSize="11" VerticalAlignment="Center"
-                                       Foreground="{StaticResource RailSignalOnBrush}"
-                                       Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                    </Button>
+                    <Border CornerRadius="10" Padding="3" Background="{DynamicResource ButtonHoverBrush}" Margin="0,10,0,0">
+                        <UniformGrid Columns="2">
+                            <RadioButton GroupName="Appearance" IsChecked="{Binding UseLightTheme, Mode=TwoWay}" Style="{StaticResource ThemeChoice}" AutomationProperties.Name="浅色外观">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center"
+                                          Data="M8,4.5 A3.5,3.5 0 1 0 8,11.5 A3.5,3.5 0 1 0 8,4.5 M8,0 L8,2 M8,14 L8,16 M0,8 L2,8 M14,8 L16,8 M2.3,2.3 L3.7,3.7 M12.3,12.3 L13.7,13.7 M2.3,13.7 L3.7,12.3 M12.3,3.7 L13.7,2.3"/>
+                                    <TextBlock Text="浅色" Margin="7,0,0,0" FontSize="13"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton GroupName="Appearance" IsChecked="{Binding UseDarkTheme, Mode=TwoWay}" Style="{StaticResource ThemeChoice}" AutomationProperties.Name="深色外观">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}" StrokeThickness="1.5"
+                                          StrokeLineJoin="Round" VerticalAlignment="Center" Data="M6,1 C-3,3.5 0,17 10,15 C13,14.4 15,12 15.5,10 C10,12 4,7 6,1 Z"/>
+                                    <TextBlock Text="深色" Margin="7,0,0,0" FontSize="13"/>
+                                </StackPanel>
+                            </RadioButton>
+                        </UniformGrid>
+                    </Border>
+                </StackPanel>
+                <StackPanel>
+                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="General"
+                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=General}"
+                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=General}">
+                        <Grid>
+                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=General}"/>
+                            <resources:Icon Kind="Settings" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="通用设置" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
                         </Grid>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="Devices"
+                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=Devices}"
+                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=Devices}">
+                        <Grid>
+                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=Devices}"/>
+                            <resources:Icon Kind="Device" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="遥控器连接" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
+                        </Grid>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="Mapping"
+                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=Mapping}"
+                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=Mapping}">
+                        <Grid>
+                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=Mapping}"/>
+                            <resources:Icon Kind="Keyboard" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="按键映射" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
+                        </Grid>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="CommonPhrases"
+                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=CommonPhrases}"
+                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=CommonPhrases}">
+                        <Grid>
+                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=CommonPhrases}"/>
+                            <resources:Icon Kind="Document" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="常用语" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
+                        </Grid>
+                    </Button>
+                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="Permissions"
+                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=Permissions}"
+                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=Permissions}">
+                        <Grid>
+                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
+                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=Permissions}"/>
+                            <resources:Icon Kind="Shield" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="权限与驱动" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
+                        </Grid>
+                    </Button>
+                    <Border Height="1" Margin="12,17" Background="{DynamicResource BorderColorBrush}"/>
+                    <Grid Margin="14,0,8,0" ToolTip="{Binding EtwIndicatorText}">
+                        <Ellipse Width="7" Height="7" HorizontalAlignment="Left"
+                                 Fill="{Binding IsConnected, Converter={StaticResource Signal}, ConverterParameter=True}"/>
+                        <TextBlock Margin="16,0,0,0" Text="{Binding ConnectedDeviceName}" FontSize="12" Foreground="{DynamicResource SecondaryTextBrush}" TextTrimming="CharacterEllipsis"/>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="11,12,0,0" Visibility="{Binding IsVoiceActive, Converter={StaticResource BoolToVisibilityConverter}}">
+                        <resources:Icon Kind="Microphone" Size="16" Foreground="{DynamicResource TealBrush}"/>
+                        <ProgressBar Width="110" Height="4" Margin="8,0,0,0" Maximum="1" Value="{Binding CurrentAudioLevel, Mode=OneWay}" Foreground="{DynamicResource TealBrush}"/>
                     </StackPanel>
-                </Border>
-            </Grid>
+                </StackPanel>
+            </DockPanel>
         </Border>
-
-        <!-- ── 内容区 ── -->
-        <Border Grid.Column="1" Background="{StaticResource CanvasBrush}">
-            <DockPanel x:Name="ContentHost" Margin="36,44,36,28">
+        <Border Grid.Column="1" MaxWidth="1260" Background="{DynamicResource PrimaryBackgroundBrush}">
+            <DockPanel x:Name="ContentHost" Margin="30,24,30,20">
                 <Border DockPanel.Dock="Top" Style="{StaticResource NoticeBannerStyle}"
                         Visibility="{Binding HasSettingsSaveFailure, Converter={StaticResource BoolToVisibilityConverter}}">
                     <DockPanel>
@@ -310,28 +204,13 @@
                                 Command="{Binding ExecuteWarningBannerActionCommand}"
                                 Visibility="{Binding WarningBannerActionText, Converter={StaticResource StringToVisibilityConverter}}"/>
                         <Button Grid.Column="2" Padding="10,6" VerticalAlignment="Center"
-                                Background="Transparent" BorderBrush="#E3C58C" Foreground="{DynamicResource Palette_FFD480}"
+                                Background="Transparent" BorderBrush="{DynamicResource BannerEdgeBrush}" Foreground="{DynamicResource Palette_FFD480}"
                                 Command="{Binding DismissWarningBannerCommand}">
                             <resources:Icon Kind="Close" Style="{StaticResource IconStyle}"/>
                         </Button>
                     </Grid>
                 </Border>
-                <TextBlock DockPanel.Dock="Top" Margin="2,0,0,10" Text="{Binding TemporaryVoiceShortcutStatus}"
-                           Foreground="{DynamicResource SecondaryTextBrush}" TextWrapping="Wrap"
-                           Visibility="{Binding TemporaryVoiceShortcutStatus, Converter={StaticResource StringToVisibilityConverter}}"/>
-                <!-- Dynamic Page Swap Handled in Code-Behind -->
-                <Grid>
-                    <ContentControl x:Name="PageContentContainer"/>
-
-                    <!-- 窗口高度是按内容定的，正常不出滚动条；只有屏幕实在放不下才有。
-                         浮在右下角，不参与布局，所以不会反过来影响定高。 -->
-                    <Border x:Name="ScrollHintChip" Visibility="Collapsed" IsHitTestVisible="False"
-                            HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                            Margin="0,0,12,6" Padding="10,4" CornerRadius="10"
-                            Background="#FFFFFF" BorderBrush="#E3E5E9" BorderThickness="1">
-                        <TextBlock Text="可滚轮查看更多" FontSize="11" Foreground="#6B7280"/>
-                    </Border>
-                </Grid>
+                <ContentControl x:Name="PageContentContainer" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
             </DockPanel>
         </Border>
     </Grid>

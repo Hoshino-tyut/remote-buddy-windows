@@ -316,7 +316,8 @@ public class VoiceInputConfig
 
 public class AppConfig
 {
-    // 界面固定浅色外观，不再保存颜色模式；旧配置里的 "ColorMode" 字段加载时会被忽略。
+    public bool UseDarkTheme { get; set; }
+
     public const int DefaultVoiceAutoStopMinutes = 5;
     public static IReadOnlyList<int> VoiceAutoStopOptions { get; } = Array.AsReadOnly(new[] { 3, 5, 10, 15, 30 });
 

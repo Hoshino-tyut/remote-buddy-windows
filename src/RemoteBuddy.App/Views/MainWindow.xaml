@@ -145,16 +145,6 @@
                             <TextBlock Text="按键映射" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
                         </Grid>
                     </Button>
-                    <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="CommonPhrases"
-                            Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=CommonPhrases}"
-                            Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=CommonPhrases}">
-                        <Grid>
-                            <Border Background="{DynamicResource LinkBrush}" Height="18" Width="3" CornerRadius="1.5" HorizontalAlignment="Left"
-                                    Visibility="{Binding ActivePageName, Converter={StaticResource EqualValueToVisibilityConverter}, ConverterParameter=CommonPhrases}"/>
-                            <resources:Icon Kind="Document" Size="19" HorizontalAlignment="Left" Margin="16,0,0,0" VerticalAlignment="Center"/>
-                            <TextBlock Text="常用语" Margin="48,0,0,0" VerticalAlignment="Center" FontSize="14"/>
-                        </Grid>
-                    </Button>
                     <Button Style="{StaticResource NavItem}" Command="{Binding NavigateCommand}" CommandParameter="Permissions"
                             Background="{Binding ActivePageName, Converter={StaticResource NavFill}, ConverterParameter=Permissions}"
                             Foreground="{Binding ActivePageName, Converter={StaticResource NavInk}, ConverterParameter=Permissions}">

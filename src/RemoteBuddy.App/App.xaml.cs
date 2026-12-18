@@ -409,11 +409,12 @@ public partial class App : Application
     private async Task ReconcileStartupRegistrationAsync()
     {
         bool desired = _configService?.Current.LaunchAtStartup ?? false;
+        bool silentStartup = _configService?.Current.SilentStartup ?? true;
 
         bool ok;
         try
         {
-            ok = await Task.Run(() => StartupService.EnsureLaunchAtStartup(desired));
+            ok = await Task.Run(() => StartupService.EnsureLaunchAtStartup(desired, silentStartup));
         }
         catch (Exception ex)
         {

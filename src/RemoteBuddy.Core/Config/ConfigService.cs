@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 Remote Buddy Contributors
+// Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Text.Json;
@@ -576,6 +576,7 @@ public class ConfigService
             Version = source.Version,
             Language = source.Language,
             LaunchAtStartup = source.LaunchAtStartup,
+            SilentStartup = source.SilentStartup,
             UseDarkTheme = source.UseDarkTheme,
             StartupEntryCleanupDone = source.StartupEntryCleanupDone,
             MinimizeToTrayOnClose = source.MinimizeToTrayOnClose,

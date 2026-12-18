@@ -151,8 +151,9 @@ public sealed class VoiceTargetTests
         public uint Sequence { get; private set; }
 
         public bool TryWriteTextWithSnapshot(string text, uint expectedSequence, ClipboardPasteLease? previousLease,
-            out ClipboardPasteLease? lease)
+            out ClipboardPasteLease? lease, out ClipboardWriteFailure failure)
         {
+            failure = ClipboardWriteFailure.None;
             OnWrite?.Invoke();
             lease = new(null, ++Sequence);
             return true;

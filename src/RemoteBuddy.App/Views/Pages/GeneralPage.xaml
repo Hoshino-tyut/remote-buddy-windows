@@ -236,6 +236,13 @@
                         </DockPanel>
                         <TextBlock Text="{Binding GeneralVm.StartupHint}" Style="{StaticResource Detail}" TextWrapping="Wrap" Foreground="{DynamicResource WarningTextBrush}"
                                    Visibility="{Binding GeneralVm.StartupHint, Converter={StaticResource StringToVisibilityConverter}}"/>
+                        <DockPanel MinHeight="52" IsEnabled="{Binding GeneralVm.LaunchAtStartup}">
+                            <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.SilentStartup, Mode=TwoWay}" AutomationProperties.Name="静默启动"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="静默启动" Style="{StaticResource Label}"/>
+                                <TextBlock Text="开机启动时不显示主窗口，只在托盘运行" Style="{StaticResource Detail}" Margin="0,3,10,0"/>
+                            </StackPanel>
+                        </DockPanel>
                         <DockPanel MinHeight="39" >
                             <CheckBox DockPanel.Dock="Right" Style="{StaticResource Option}" IsChecked="{Binding GeneralVm.MinimizeToTrayOnClose, Mode=TwoWay}" AutomationProperties.Name="关闭窗口时最小化到托盘"/>
                             <TextBlock Text="关闭窗口时最小化到托盘" Style="{StaticResource Label}"/>

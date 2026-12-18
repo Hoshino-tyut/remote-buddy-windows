@@ -332,6 +332,8 @@ public class AppConfig
     public int Version { get; set; } = 1;
     public string Language { get; set; } = "system"; // "system", "zh-CN", "en-US"
     public bool LaunchAtStartup { get; set; } = false;
+    /// <summary>开机自动启动时只驻留托盘、不弹出主窗口。默认保持原来的静默启动行为。</summary>
+    public bool SilentStartup { get; set; } = true;
     public bool MinimizeToTrayOnClose { get; set; } = true;
 
     /// <summary>是否把蓝牙与 ETW 的协议级明细写进日志。默认关，排障时再开。</summary>

@@ -117,9 +117,7 @@ public partial class MainWindow : Window
     private DevicesPage? _devicesPage;
     private MappingPage? _mappingPage;
 
-    private CommonPhrasesPage? _commonPhrasesPage;
     private AboutPage? _aboutPage;
-    private CommonPhraseOverlayWindow? _commonPhraseOverlayWindow;
     private ActionFeedbackWindow? _actionFeedbackWindow;
 
     private bool _isSystemShutdown = false;
@@ -153,8 +151,6 @@ public partial class MainWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (DataContext is MainViewModel vm)
         {
-            vm.RequestToggleCommonPhraseOverlay += OnRequestToggleCommonPhraseOverlay;
-            vm.RequestCloseCommonPhraseOverlay += OnRequestCloseCommonPhraseOverlay;
             vm.RequestActivateMainWindow += RestoreWindow;
             vm.RegisterRawInput(hwnd);
             vm.PropertyChanged += OnTrayStateChanged;
@@ -449,11 +445,8 @@ public partial class MainWindow : Window
             vm.IsMainWindowActive = false;
             vm.PropertyChanged -= OnViewModelPropertyChanged;
             vm.PropertyChanged -= OnTrayStateChanged;
-            vm.RequestToggleCommonPhraseOverlay -= OnRequestToggleCommonPhraseOverlay;
-            vm.RequestCloseCommonPhraseOverlay -= OnRequestCloseCommonPhraseOverlay;
             vm.RequestActivateMainWindow -= RestoreWindow;
         }
-        OnRequestCloseCommonPhraseOverlay();
 
         if (_trayIconCreated)
         {
@@ -476,59 +469,12 @@ public partial class MainWindow : Window
             _environmentPage = new EnvironmentPage { DataContext = vm.EnvironmentVm };
             _devicesPage = new DevicesPage { DataContext = vm.DevicesVm };
             _mappingPage = new MappingPage { DataContext = vm.MappingVm };
-            _commonPhrasesPage = new CommonPhrasesPage { DataContext = vm.CommonPhrasesVm };
             _aboutPage = new AboutPage { DataContext = vm.AboutVm };
 
             vm.PropertyChanged += OnViewModelPropertyChanged;
             SwitchPage(vm.ActivePageName);
             UpdateWindowActiveState();
         }
-    }
-
-    private void OnRequestToggleCommonPhraseOverlay(Core.Models.RemoteModelType? model, Core.Config.CommonPhraseStore store)
-    {
-        if (DataContext is not MainViewModel vm) return;
-        long request = Interlocked.Increment(ref _commonPhraseOverlayRequest);
-        void ShowOverlay()
-        {
-            if (request != Volatile.Read(ref _commonPhraseOverlayRequest) || DataContext != vm) return;
-            nint targetHwnd = vm.CommonPhraseTargetWindowHandle;
-            if (targetHwnd == 0) return;
-            if (_commonPhraseOverlayWindow == null)
-            {
-                _commonPhraseOverlayWindow = new CommonPhraseOverlayWindow(
-                    model,
-                    store,
-                    targetHwnd,
-                    button => vm.InsertCommonPhrase(button),
-                    () => vm.CloseCommonPhraseOverlay());
-            }
-            else
-            {
-                _commonPhraseOverlayWindow.BindContent(model, store, targetHwnd);
-            }
-            _commonPhraseOverlayWindow.Show();
-        }
-
-        if (Dispatcher.CheckAccess()) ShowOverlay();
-        else Dispatcher.BeginInvoke(ShowOverlay);
-    }
-
-    private long _commonPhraseOverlayRequest;
-
-    private void OnRequestCloseCommonPhraseOverlay()
-    {
-        long request = Interlocked.Increment(ref _commonPhraseOverlayRequest);
-        void CloseOverlay()
-        {
-            if (request != Volatile.Read(ref _commonPhraseOverlayRequest)) return;
-            var window = _commonPhraseOverlayWindow;
-            _commonPhraseOverlayWindow = null;
-            window?.Close();
-        }
-
-        if (Dispatcher.CheckAccess()) CloseOverlay();
-        else Dispatcher.BeginInvoke(CloseOverlay);
     }
 
     private void OnWindowActivatedChanged(object? sender, EventArgs e)
@@ -565,7 +511,6 @@ public partial class MainWindow : Window
             "Permissions" or "Environment" => _environmentPage,
             "Devices" or "Connection" => _devicesPage,
             "Mapping" => _mappingPage,
-            "CommonPhrases" => _commonPhrasesPage,
             "About" => _aboutPage,
             _ => _generalPage
         };

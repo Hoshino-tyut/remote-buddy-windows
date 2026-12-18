@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 Remote Buddy Contributors
+// Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Collections.ObjectModel;
@@ -134,7 +134,6 @@ public partial class MappingGestureViewModel : ObservableObject
         ButtonAction.CustomShortcut or ButtonAction.TemporaryVoiceShortcut => !string.IsNullOrWhiteSpace(_configured.Shortcut),
         ButtonAction.OpenUrl => !string.IsNullOrWhiteSpace(_configured.Url),
         ButtonAction.OpenCustomApplication => !string.IsNullOrWhiteSpace(_configured.ApplicationProfileId),
-        ButtonAction.TextSnippet => !string.IsNullOrWhiteSpace(_configured.Text),
         _ => true
     };
 
@@ -364,9 +363,6 @@ public partial class MappingViewModel : ObservableObject
     private bool _isUrlTestSuccess;
 
     [ObservableProperty]
-    private string _snippetInput = string.Empty;
-
-    [ObservableProperty]
     private string _customAppFocusShortcutInput = string.Empty;
 
     [ObservableProperty]
@@ -376,14 +372,6 @@ public partial class MappingViewModel : ObservableObject
     public ObservableCollection<CategoryFilterItemViewModel> VisibleCategories { get; } = new();
     public ObservableCollection<ActionOptionViewModel> VisibleActionOptions { get; } = new();
     public ObservableCollection<CustomApplicationItemViewModel> CustomApplications { get; } = new();
-
-    // The common-phrase category is laid out as two groups instead of the plain action grid.
-    public ActionOptionViewModel? PhraseOpenOption =>
-        VisibleActionOptions.FirstOrDefault(option => option.Action == ButtonAction.OpenCommonPhrases);
-    public ActionOptionViewModel? PhraseSnippetOption =>
-        VisibleActionOptions.FirstOrDefault(option => option.Action == ButtonAction.TextSnippet);
-    public bool HasPhraseOpenOption => PhraseOpenOption != null;
-    public bool HasPhraseSnippetOption => PhraseSnippetOption != null;
 
     public IReadOnlySet<RemoteButton> ActiveButtons => _activeButtons;
 
@@ -440,13 +428,11 @@ public partial class MappingViewModel : ObservableObject
     public bool ShowDirectPassthroughHelp => !IsDirectPassthroughLockActive && !IsNativeKeyboardLocked && SelectedCategory == ButtonActionCategory.DirectPassthrough;
     public string DirectPassthroughHelpText => ButtonActionCatalog.GetDirectPassthroughHelpText(EditingButton, SelectedDevice?.ModelType);
     public string DirectPassthroughActiveNote => ButtonActionCatalog.GetDirectPassthroughActiveNote(EditingButton, SelectedDevice?.ModelType);
-    public bool ShowGenericActionGrid => ShowCategoryGrid && SelectedCategory != ButtonActionCategory.CommonPhrases;
-    public bool ShowPhraseActionRow => ShowCategoryGrid && SelectedCategory == ButtonActionCategory.CommonPhrases;
+    public bool ShowGenericActionGrid => ShowCategoryGrid;
     public bool ShowCustomShortcutEditor => !IsDirectPassthroughLockActive && !IsNativeKeyboardLocked && SelectedCategory == ButtonActionCategory.Custom && ButtonActionCatalog.UsesShortcut(EditingConfiguredAction.Action);
     public bool ShowTemporaryVoiceShortcutHelp => false;
     public bool TemporaryVoiceShortcutMatchesDefault => false;
     public bool ShowOpenUrlEditor => !IsDirectPassthroughLockActive && !IsNativeKeyboardLocked && SelectedCategory == ButtonActionCategory.Custom && EditingConfiguredAction.Action == ButtonAction.OpenUrl;
-    public bool ShowTextSnippetEditor => !IsDirectPassthroughLockActive && !IsNativeKeyboardLocked && SelectedCategory == ButtonActionCategory.CommonPhrases && EditingConfiguredAction.Action == ButtonAction.TextSnippet;
     public bool ShowCustomApplicationEditor => !IsDirectPassthroughLockActive && !IsNativeKeyboardLocked && SelectedCategory == ButtonActionCategory.Applications && EditingConfiguredAction.Action == ButtonAction.OpenCustomApplication;
 
     public string CustomShortcutDisplay =>
@@ -520,9 +506,6 @@ public partial class MappingViewModel : ObservableObject
     [RelayCommand]
     public void AddDevice() => _openWizard?.Invoke(WizardMode.DeviceOnly);
 
-    [RelayCommand]
-    public void OpenCommonPhrases() => _navigate?.Invoke("CommonPhrases");
-
     partial void OnSelectedDeviceChanged(RemoteDevice? value)
     {
         ClearPressedState();
@@ -569,17 +552,6 @@ public partial class MappingViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUrlInput));
         OnPropertyChanged(nameof(IsUrlValid));
         OnPropertyChanged(nameof(ShowInvalidUrlHint));
-    }
-
-    partial void OnSnippetInputChanged(string value)
-    {
-        if (_isSyncingSubEditorInputs) return;
-        if (GetEditingGesture() is { } gesture && gesture.Action == ButtonAction.TextSnippet)
-        {
-            var next = gesture.Configured.Clone();
-            next.Text = string.IsNullOrEmpty(value) ? null : value;
-            gesture.SetConfigured(next);
-        }
     }
 
     partial void OnCustomAppFocusShortcutInputChanged(string value)
@@ -1293,8 +1265,6 @@ public partial class MappingViewModel : ObservableObject
             OnPropertyChanged(nameof(IsUrlValid));
             OnPropertyChanged(nameof(ShowInvalidUrlHint));
 
-            SnippetInput = configured.Text ?? string.Empty;
-
             CustomAppFocusShortcutInput = SelectedCustomApplication?.FocusShortcut ?? string.Empty;
             CustomAppShortcutError = string.Empty;
         }
@@ -1324,7 +1294,6 @@ public partial class MappingViewModel : ObservableObject
         ButtonAction.ContextMenu => IconKind.Menu,
         ButtonAction.ToggleVoice => IconKind.Microphone,
         ButtonAction.FocusInput => IconKind.Keyboard,
-        ButtonAction.OpenCommonPhrases or ButtonAction.TextSnippet => IconKind.Document,
         ButtonAction.DirectPassthrough => IconKind.Lightning,
         _ => GetCategoryGlyph(ButtonActionCatalog.GetCategory(action))
     };
@@ -1334,7 +1303,6 @@ public partial class MappingViewModel : ObservableObject
         ButtonActionCategory.BasicKeys => IconKind.Keyboard,
         ButtonActionCategory.SystemAndMedia => IconKind.Settings,
         ButtonActionCategory.Applications => IconKind.Star,
-        ButtonActionCategory.CommonPhrases => IconKind.Document,
         ButtonActionCategory.Custom => IconKind.Edit,
         _ => IconKind.Star
     };
@@ -1416,16 +1384,10 @@ public partial class MappingViewModel : ObservableObject
         OnPropertyChanged(nameof(DirectPassthroughHelpText));
         OnPropertyChanged(nameof(DirectPassthroughActiveNote));
         OnPropertyChanged(nameof(ShowGenericActionGrid));
-        OnPropertyChanged(nameof(ShowPhraseActionRow));
-        OnPropertyChanged(nameof(PhraseOpenOption));
-        OnPropertyChanged(nameof(PhraseSnippetOption));
-        OnPropertyChanged(nameof(HasPhraseOpenOption));
-        OnPropertyChanged(nameof(HasPhraseSnippetOption));
         OnPropertyChanged(nameof(ShowCustomShortcutEditor));
         OnPropertyChanged(nameof(ShowTemporaryVoiceShortcutHelp));
         OnPropertyChanged(nameof(TemporaryVoiceShortcutMatchesDefault));
         OnPropertyChanged(nameof(ShowOpenUrlEditor));
-        OnPropertyChanged(nameof(ShowTextSnippetEditor));
         OnPropertyChanged(nameof(ShowCustomApplicationEditor));
         OnPropertyChanged(nameof(CustomShortcutDisplay));
         OnPropertyChanged(nameof(HasCustomShortcutValue));

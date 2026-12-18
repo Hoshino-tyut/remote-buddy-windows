@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 Remote Buddy Contributors
+// Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Text.Json.Serialization;
@@ -34,7 +34,6 @@ public enum ButtonActionType
     None = 0,
     MediaControl,
     KeyboardShortcut,
-    TextSnippet,
     ContinuousRepeat
 }
 
@@ -205,10 +204,6 @@ public class ButtonMapping
                 return new ConfiguredButtonAction { Action = ButtonAction.RepeatSingleClick };
             case ButtonActionType.MediaControl:
                 return new ConfiguredButtonAction { Action = ButtonActionCatalog.FromLegacyMedia(media) };
-            case ButtonActionType.TextSnippet:
-                return string.IsNullOrWhiteSpace(text)
-                    ? ConfiguredButtonAction.Disabled
-                    : new ConfiguredButtonAction { Action = ButtonAction.TextSnippet, Text = text };
             case ButtonActionType.KeyboardShortcut:
                 if (string.IsNullOrWhiteSpace(shortcut)) return ConfiguredButtonAction.Disabled;
                 var preset = ButtonActionCatalog.TryMatchPresetFromLegacyShortcut(shortcut);

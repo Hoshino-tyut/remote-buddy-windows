@@ -556,7 +556,9 @@ public sealed class LocalVoiceInputService
             }, decodeMs, failedInjectMs);
         }
 
-        AppLogger.Info($"已向目标窗口发送粘贴指令，共 {text.Length} 字", "LocalVoiceInput");
+        AppLogger.Info(delivery.DirectTyped
+            ? $"已向目标窗口直接输入文字，共 {text.Length} 字"
+            : $"已向目标窗口发送粘贴指令，共 {text.Length} 字", "LocalVoiceInput");
 
         if (!_sendEnterAfterInsert)
         {

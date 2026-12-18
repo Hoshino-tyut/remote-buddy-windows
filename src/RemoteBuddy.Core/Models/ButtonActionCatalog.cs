@@ -9,7 +9,6 @@ public enum ButtonActionCategory
     BasicKeys = 1,
     SystemAndMedia = 2,
     Applications = 3,
-    CommonPhrases = 4,
     Custom = 5
 }
 
@@ -66,10 +65,6 @@ public enum ButtonAction
     VolumeUp = 65,
     VolumeDown = 66,
     VolumeMute = 67,
-
-    // Common phrases
-    OpenCommonPhrases = 80,
-    TextSnippet = 81,
 
     // Applications
     OpenRemoteBuddy = 100,
@@ -279,7 +274,6 @@ public static class ButtonActionCatalog
         ButtonAction.DirectPassthrough or
         ButtonAction.RepeatSingleClick or
         ButtonAction.AppSwitcher or
-        ButtonAction.OpenCommonPhrases or
         ButtonAction.ToggleVoice or
         ButtonAction.ArrowUp or
         ButtonAction.ArrowDown or
@@ -434,7 +428,6 @@ public static class ButtonActionCatalog
                 ButtonAction.FocusInput or ButtonAction.ContextMenu or ButtonAction.ToggleVoice or
                 ButtonAction.PlayPause or ButtonAction.PreviousTrack or ButtonAction.NextTrack or
                 ButtonAction.VolumeUp or ButtonAction.VolumeDown or ButtonAction.VolumeMute => ButtonActionCategory.SystemAndMedia,
-            ButtonAction.OpenCommonPhrases or ButtonAction.TextSnippet => ButtonActionCategory.CommonPhrases,
             ButtonAction.CustomShortcut or ButtonAction.TemporaryVoiceShortcut or ButtonAction.OpenUrl or ButtonAction.RepeatSingleClick => ButtonActionCategory.Custom,
             _ => ButtonActionCategory.BasicKeys
         };
@@ -446,7 +439,6 @@ public static class ButtonActionCatalog
         ButtonActionCategory.BasicKeys => "基础按键",
         ButtonActionCategory.SystemAndMedia => "系统与媒体",
         ButtonActionCategory.Applications => "应用程序",
-        ButtonActionCategory.CommonPhrases => "常用语",
         ButtonActionCategory.Custom => "自定义",
         _ => category.ToString()
     };
@@ -500,8 +492,6 @@ public static class ButtonActionCatalog
         ButtonAction.VolumeUp => "系统音量 +",
         ButtonAction.VolumeDown => "系统音量 -",
         ButtonAction.VolumeMute => "系统静音",
-        ButtonAction.OpenCommonPhrases => "打开常用语",
-        ButtonAction.TextSnippet => "直接输入短语",
         ButtonAction.OpenRemoteBuddy => "遥控搭子",
         ButtonAction.OpenWeChat => "微信",
         ButtonAction.OpenWeCom => "企业微信",
@@ -626,7 +616,6 @@ public static class ButtonActionCatalog
                 ButtonActionCategory.BasicKeys,
                 ButtonActionCategory.SystemAndMedia,
                 ButtonActionCategory.Applications,
-                ButtonActionCategory.CommonPhrases,
                 ButtonActionCategory.Custom
             ];
         }
@@ -636,7 +625,6 @@ public static class ButtonActionCatalog
             ButtonActionCategory.BasicKeys,
             ButtonActionCategory.SystemAndMedia,
             ButtonActionCategory.Applications,
-            ButtonActionCategory.CommonPhrases,
             ButtonActionCategory.Custom
         ];
     }
@@ -737,13 +725,6 @@ public static class ButtonActionCatalog
         if (configured.Action == ButtonAction.OpenUrl)
         {
             return CustomActionUrlPolicy.SummaryLabel(configured.Url) ?? "未配置网址";
-        }
-
-        if (configured.Action == ButtonAction.TextSnippet)
-        {
-            if (string.IsNullOrWhiteSpace(configured.Text)) return "未设置短语";
-            string trimmed = configured.Text.Trim();
-            return trimmed.Length > 8 ? $"\"{trimmed[..8]}…\"" : $"\"{trimmed}\"";
         }
 
         if (detailed)

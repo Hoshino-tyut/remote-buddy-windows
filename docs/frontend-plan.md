@@ -31,7 +31,6 @@
 | 通用页 | `Views/Pages/GeneralPage.xaml` | 语音输入卡（识别后自动发送回车、单次语音最长时长）、语音热词卡（编辑、重新加载）、顶部"语音识别"状态卡 | 状态卡显示"本机识别 · 按住说话 · 自动回车"或"识别模型未加载"；改开关后立刻换偏好 |
 | 设置向导 | `Views/OnboardingWindow.xaml`、`ViewModels/OnboardingViewModel.cs` | 语音键怎么用、识别后是否回车、语音试说 | 向导开着时听写配置以向导里的选择为准；试说一步会显示识别出的文字 |
 | 听写浮层 | `Views/VoiceHudWindow.xaml(.cs)` | 屏幕底部中央的一行卡片：图标 + 波形 + 秒数，出问题时换一句话 | 听写过程中唯一的屏幕提示；窗口只建一次、反复复用 |
-| 常用语浮层 | `Views/CommonPhraseOverlayWindow.xaml(.cs)` | 遥控器调出常用语并插入 | 语音会话开始时会被关掉 |
 | 动作反馈浮层 | `Views/ActionFeedbackWindow.xaml(.cs)` | 按键映射动作的成功或失败提示 | 与听写无关 |
 
 证据：主窗口 `MainWindow.xaml:57-74`、`MainWindow.xaml.cs:215-253`；通用页 `GeneralPage.xaml:125-142`、`GeneralPage.xaml:242-310`、`SubViewModels.cs:1285-1300`、`MainViewModel.cs:2960-2973`；向导 `OnboardingViewModel.cs:246-297`、`MainViewModel.cs:434-442`；浮层接线 `App.xaml.cs:59-69`。

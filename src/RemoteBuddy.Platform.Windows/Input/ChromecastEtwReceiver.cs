@@ -289,6 +289,17 @@ public sealed class ChromecastEtwReceiver : IDisposable
             bool registryConfigured = BthPortRegistryHelper.TryConfigure();
             AppLogger.Info($"BthPort ETW registry check: configured={registryConfigured}, writtenInThisProcess={BthPortRegistryHelper.JustConfigured}, systemUptimeSeconds={Environment.TickCount64 / 1000}", "ChromecastEtwReceiver");
 
+            // 之前被强杀/崩溃的进程会把实时 ETW 会话留在系统里（会话不随进程退出）。
+            // 每个会话都启用了 BthPort 提供者，积累多了会让新会话 EnableTraceEx2 返回 1450
+            // 或收不到事件 402，表现为普通按键全部失效。启动前先清掉自己前缀的遗留会话。
+            int staleSessions = EtwStaleSessionCleaner.StopSessionsWithPrefixes(SessionNamePrefix);
+            if (staleSessions > 0)
+            {
+                AppLogger.Info(
+                    $"Stopped {staleSessions} stale BthPort ETW session(s) with prefix {SessionNamePrefix} before starting a new one",
+                    "ChromecastEtwReceiver");
+            }
+
             // A trace can outlive its process. Include the PID so a stale session from an earlier
             // process cannot block startup or be mistaken for a privilege failure.
             using var process = Process.GetCurrentProcess();

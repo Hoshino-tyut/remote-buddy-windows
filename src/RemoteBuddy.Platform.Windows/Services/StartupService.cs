@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 Remote Buddy Contributors
+// Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Diagnostics;
@@ -47,14 +47,14 @@ public static class StartupService
     /// 重装之后就成了「界面说开着、系统里其实没有」：既不自动启动，点开关
     /// 也只是在「关」上失败一次（删一个不存在的任务），然后被拨回「开」。
     /// </summary>
-    public static bool EnsureLaunchAtStartup(bool enable)
+    public static bool EnsureLaunchAtStartup(bool enable, bool silentStartup = true)
     {
         try
         {
             if (enable)
             {
-                // 任务在、且指向的就是当前这个 exe，才算已经登记好。
-                return IsLaunchAtStartupEnabled() || SetLaunchAtStartup(true);
+                // 任务在、指向当前 exe，且启动参数（静默/显示主窗口）一致，才算已经登记好。
+                return IsLaunchAtStartupEnabled(silentStartup) || SetLaunchAtStartup(true, silentStartup);
             }
 
             // 关的时候任务本来就不在：语义已经达成，别把 schtasks 的
@@ -74,7 +74,7 @@ public static class StartupService
         }
     }
 
-    public static bool IsLaunchAtStartupEnabled()
+    public static bool IsLaunchAtStartupEnabled(bool? silentStartup = null)
     {
         try
         {
@@ -86,28 +86,33 @@ public static class StartupService
             // 任务存在，还要确认它指向的就是当前这个 exe，
             // 否则等于「登记的是别的版本」，开关应该显示为关闭。
             string? currentExe = CurrentExecutablePath();
-            if (string.IsNullOrEmpty(currentExe))
+            if (!string.IsNullOrEmpty(currentExe))
             {
-                return true;
+                string? registeredExe = ExtractTaskCommand(xml);
+                if (!string.IsNullOrEmpty(registeredExe))
+                {
+                    bool sameExe;
+                    try
+                    {
+                        sameExe = string.Equals(
+                            Path.GetFullPath(registeredExe),
+                            Path.GetFullPath(currentExe),
+                            StringComparison.OrdinalIgnoreCase);
+                    }
+                    catch
+                    {
+                        sameExe = string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase);
+                    }
+                    if (!sameExe) return false;
+                }
             }
 
-            string? registeredExe = ExtractTaskCommand(xml);
-            if (string.IsNullOrEmpty(registeredExe))
+            if (silentStartup is { } wantSilent)
             {
-                return true;
+                return HasMinimizedArgument(ExtractTaskArguments(xml)) == wantSilent;
             }
 
-            try
-            {
-                return string.Equals(
-                    Path.GetFullPath(registeredExe),
-                    Path.GetFullPath(currentExe),
-                    StringComparison.OrdinalIgnoreCase);
-            }
-            catch
-            {
-                return string.Equals(registeredExe, currentExe, StringComparison.OrdinalIgnoreCase);
-            }
+            return true;
         }
         catch (Exception ex)
         {
@@ -116,7 +121,7 @@ public static class StartupService
         }
     }
 
-    public static bool SetLaunchAtStartup(bool enable)
+    public static bool SetLaunchAtStartup(bool enable, bool silentStartup = true)
     {
         try
         {
@@ -129,14 +134,14 @@ public static class StartupService
                     return false;
                 }
 
-                if (!TryCreateTask(exePath))
+                if (!TryCreateTask(exePath, silentStartup))
                 {
                     return false;
                 }
 
                 // 清掉旧版本遗留的 Run 启动项，否则登录时会启动两次。
                 RemoveLegacyRunValue();
-                AppLogger.Info($"Registered startup task for '{exePath}'", "StartupService");
+                AppLogger.Info($"Registered startup task for '{exePath}' (silent={silentStartup})", "StartupService");
                 return true;
             }
 
@@ -163,9 +168,10 @@ public static class StartupService
         ?? Process.GetCurrentProcess().MainModule?.FileName
         ?? Path.Combine(AppContext.BaseDirectory, "RemoteBuddy.App.exe");
 
-    internal static string BuildTaskXml(string exePath)
+    internal static string BuildTaskXml(string exePath, bool silentStartup = true)
     {
         string user = $"{Environment.UserDomainName}\\{Environment.UserName}";
+        string argumentsElement = silentStartup ? "\n      <Arguments>--minimized</Arguments>" : string.Empty;
         return $"""
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -210,21 +216,20 @@ public static class StartupService
   </Settings>
   <Actions Context="Author">
     <Exec>
-      <Command>{SecurityElement.Escape(exePath)}</Command>
-      <Arguments>--minimized</Arguments>
+      <Command>{SecurityElement.Escape(exePath)}</Command>{argumentsElement}
     </Exec>
   </Actions>
 </Task>
 """;
     }
 
-    private static bool TryCreateTask(string exePath)
+    private static bool TryCreateTask(string exePath, bool silentStartup = true)
     {
         string xmlPath = Path.Combine(Path.GetTempPath(), $"remotebuddy-task-{Guid.NewGuid():N}.xml");
         try
         {
             // schtasks 只认 UTF-16（带 BOM）的 XML 文件。
-            File.WriteAllText(xmlPath, BuildTaskXml(exePath), new UnicodeEncoding(false, true));
+            File.WriteAllText(xmlPath, BuildTaskXml(exePath, silentStartup), new UnicodeEncoding(false, true));
 
             var (exitCode, output) = SchtasksRunner($"/create /tn \"{TaskName}\" /xml \"{xmlPath}\" /f");
             if (exitCode != 0)
@@ -387,6 +392,26 @@ public static class StartupService
         string raw = taskXml[open..close].Trim();
         return raw.Length == 0 ? null : UnescapeXml(raw);
     }
+
+    internal static string? ExtractTaskArguments(string? taskXml)
+    {
+        if (string.IsNullOrWhiteSpace(taskXml)) return null;
+
+        int open = taskXml.IndexOf("<Arguments>", StringComparison.OrdinalIgnoreCase);
+        if (open < 0) return null;
+        open += "<Arguments>".Length;
+
+        int close = taskXml.IndexOf("</Arguments>", open, StringComparison.OrdinalIgnoreCase);
+        if (close < 0) return null;
+
+        string raw = taskXml[open..close].Trim();
+        return raw.Length == 0 ? null : UnescapeXml(raw);
+    }
+
+    internal static bool HasMinimizedArgument(string? arguments) =>
+        !string.IsNullOrWhiteSpace(arguments) &&
+        arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            .Any(arg => string.Equals(arg, "--minimized", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// 反转义 XML 预定义实体。路径里可能出现 &amp; 之类，转义后直接比会不相等。

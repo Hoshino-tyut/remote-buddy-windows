@@ -1,4 +1,4 @@
-﻿// Copyright (C) 2026 Remote Buddy Contributors
+// Copyright (C) 2026 Remote Buddy Contributors
 // SPDX-License-Identifier: GPL-3.0-only
 
 using System.Collections.ObjectModel;
@@ -856,7 +856,7 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
     // 补不上时用 ReportStartupRegistrationUnavailable 把开关拨到真实的一面。
 
     /// <summary>登记/删除计划任务的钩子；测试里换成假实现，避免真去调 schtasks。</summary>
-    internal Func<bool, bool> StartupRegistrar { get; set; } = StartupService.SetLaunchAtStartup;
+    internal Func<bool, bool, bool> StartupRegistrar { get; set; } = StartupService.SetLaunchAtStartup;
 
     private bool _launchAtStartup;
 
@@ -867,7 +867,7 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         {
             if (!SetProperty(ref _launchAtStartup, value)) return;
 
-            if (StartupRegistrar(value))
+            if (StartupRegistrar(value, _silentStartup))
             {
                 _config.Update(cfg =>
                 {
@@ -876,7 +876,9 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
                     cfg.StartupEntryCleanupDone = true;
                 });
                 StartupHint = value
-                    ? "已登记：登录 Windows 后自动启动，全程管理员权限，不弹 UAC 确认。"
+                    ? (_silentStartup
+                        ? "已登记：登录 Windows 后静默启动（仅托盘），全程管理员权限，不弹 UAC 确认。"
+                        : "已登记：登录 Windows 后自动启动并显示主窗口，全程管理员权限，不弹 UAC 确认。")
                     : string.Empty;
                 return;
             }
@@ -887,6 +889,40 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
                 ? "登记计划任务失败。杀毒软件有时会拦计划任务，放行后重试；也可以双击安装包选「修复」，或在「任务计划程序」里手动添加。"
                 : "没能删掉开机自启项。重启后再试一次；也可以打开「任务计划程序」，删掉里面的 RemoteBuddy。";
             AppLogger.Warn($"开机自启切换失败（enable={value}）", "General");
+        }
+    }
+
+    // ------------------------------------------------------------ 静默启动
+
+    private bool _silentStartup;
+
+    /// <summary>
+    /// 开机自动启动时是否只驻留托盘、不弹出主窗口。
+    /// 修改时如果开机自启已经开着，会立刻重写计划任务参数，下次登录即按新方式启动。
+    /// </summary>
+    public bool SilentStartup
+    {
+        get => _silentStartup;
+        set
+        {
+            if (!SetProperty(ref _silentStartup, value)) return;
+
+            if (_launchAtStartup && !StartupRegistrar(true, value))
+            {
+                _silentStartup = !value;
+                OnPropertyChanged();
+                StartupHint = "没能更新开机自启方式。请检查「任务计划程序」里的 RemoteBuddy，或把「开机自动启动」关掉再打开一次。";
+                AppLogger.Warn($"静默启动切换失败（enable={value}）", "General");
+                return;
+            }
+
+            _config.Update(cfg => cfg.SilentStartup = value);
+            if (_launchAtStartup)
+            {
+                StartupHint = value
+                    ? "已登记：登录 Windows 后静默启动（仅托盘），全程管理员权限，不弹 UAC 确认。"
+                    : "已登记：登录 Windows 后自动启动并显示主窗口，全程管理员权限，不弹 UAC 确认。";
+            }
         }
     }
 
@@ -1308,6 +1344,7 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
 
         _minimizeToTrayOnClose = _config.Current.MinimizeToTrayOnClose;
         _launchAtStartup = _config.Current.LaunchAtStartup;
+        _silentStartup = _config.Current.SilentStartup;
         _hideAllActionFeedback = _config.Current.HideAllActionFeedback;
         _verboseProtocolLogging = _config.Current.VerboseProtocolLogging;
         _hideSuccessActionFeedback = _config.Current.HideSuccessActionFeedback;
@@ -1385,6 +1422,7 @@ public partial class GeneralViewModel : ObservableObject, IDisposable
         _verboseProtocolLogging = _config.Current.VerboseProtocolLogging;
         OnPropertyChanged(nameof(VerboseProtocolLogging));
         SetProperty(ref _minimizeToTrayOnClose, _config.Current.MinimizeToTrayOnClose, nameof(MinimizeToTrayOnClose));
+        SetProperty(ref _silentStartup, _config.Current.SilentStartup, nameof(SilentStartup));
         SetProperty(ref _sendEnterAfterInsert, _config.Current.VoiceInput.SendEnterAfterInsert, nameof(SendEnterAfterInsert));
         if (SetProperty(ref _hideAllActionFeedback, _config.Current.HideAllActionFeedback, nameof(HideAllActionFeedback)))
         {

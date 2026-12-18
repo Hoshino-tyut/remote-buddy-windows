@@ -21,6 +21,12 @@ public static class BluetoothAdapterHelper
     internal static Func<bool> IsAdministratorForTest { get; set; } = IsAdministrator;
     internal static Func<List<string>> GetBluetoothAdapterInstanceIdsForTest { get; set; } = GetBluetoothAdapterInstanceIds;
     internal static Func<string, bool, Task<bool>> RestartAdapterPnpForTest { get; set; } = TryRestartAdapterPnpAsync;
+    internal static Func<string, string, bool, Task<int>>? CommandRunnerOverrideForTest { get; set; }
+    internal static Func<int, Task>? DelayOverrideForTest { get; set; }
+
+    // pnputil 遵循 Win32 错误码：0 = 成功，3010 = 成功但需重启电脑后完全生效。
+    private const int PnputilRebootRequired = 3010;
+    private const int AdapterEnableRetryCount = 3;
 
     public static bool IsAdministrator()
     {
@@ -234,7 +240,7 @@ public static class BluetoothAdapterHelper
         }
     }
 
-    private static async Task<bool> TryRestartAdapterPnpAsync(string id, bool isAdmin)
+    internal static async Task<bool> TryRestartAdapterPnpAsync(string id, bool isAdmin)
     {
         if (!IsValidPnpInstanceId(id))
         {
@@ -244,36 +250,78 @@ public static class BluetoothAdapterHelper
 
         // 1. Try pnputil /restart-device
         int code = await RunCommandAsync("pnputil.exe", $"/restart-device \"{id}\"", isAdmin);
-        if (code == 0) return true;
+        if (code == 0 || code == PnputilRebootRequired)
+        {
+            if (code == PnputilRebootRequired)
+            {
+                AppLogger.Info(
+                    $"pnputil /restart-device returned 3010 (success, reboot required) for {id}; skipping disable/enable fallback.",
+                    "BluetoothAdapterHelper");
+            }
+            return true;
+        }
 
         AppLogger.Info($"pnputil /restart-device returned exit code {code}. Trying disable-device then enable-device...", "BluetoothAdapterHelper");
 
-        // 2. Try pnputil /disable-device then /enable-device
+        // 2. 兜底：禁用再启用。
+        //    注意这里必须保证「禁用之后一定尝试启用」。旧实现把 Disable-PnpDevice、
+        //    等待、Enable-PnpDevice 放进一条 15 秒超时的 PowerShell 命令里，超时被
+        //    杀掉时适配器正好停在禁用状态，用户的蓝牙会直接消失。现在拆成独立命令，
+        //    并且只在禁用有可能已经生效时继续启用，启用失败还会重试。
         int disableCode = await RunCommandAsync("pnputil.exe", $"/disable-device \"{id}\"", isAdmin);
-        await Task.Delay(800);
-        int enableCode = await RunCommandAsync("pnputil.exe", $"/enable-device \"{id}\"", isAdmin);
-        if (enableCode == 0) return true;
+        // -1 表示超时/启动失败，pnputil 可能已经执行了禁用，所以也按「可能生效」处理。
+        bool disableMayHaveApplied = disableCode == 0 || disableCode == -1;
+        if (!disableMayHaveApplied)
+        {
+            AppLogger.Warn(
+                $"pnputil /disable-device returned exit code {disableCode} for {id}; adapter was left unchanged.",
+                "BluetoothAdapterHelper");
+            return false;
+        }
 
-        AppLogger.Info($"pnputil disable/enable returned ({disableCode}, {enableCode}). Trying PowerShell PnP cmdlets...", "BluetoothAdapterHelper");
+        await DelayAsync(800);
+        int enableCode = await EnableAdapterWithRetriesAsync(id, isAdmin);
+        if (enableCode == 0)
+        {
+            AppLogger.Info($"Bluetooth adapter {id} re-enabled after disable.", "BluetoothAdapterHelper");
+            return true;
+        }
 
-        // 3. Try PowerShell Disable-PnpDevice / Enable-PnpDevice
-        string psScript = $"Disable-PnpDevice -InstanceId '{id}' -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 800; Enable-PnpDevice -InstanceId '{id}' -Confirm:$false -ErrorAction SilentlyContinue; Restart-Service bthserv -Force -ErrorAction SilentlyContinue";
-        int psCode = await RunCommandAsync("powershell.exe", $"-NoProfile -Command \"{psScript}\"", isAdmin);
-        if (psCode == 0) return true;
-
-        // 4. 最后试一次重启 bthserv。它只是用户态的蓝牙服务，不会让内核里的
-        //    BthPort.sys 重读注册表参数，所以这一步只当清理动作：
-        //    结果**不能**当作「适配器已循环、参数已生效」。原来按退出码 0 判成功，
-        //    会出现「提示重启成功、按键还是没反应」，比直接说做不到更糟。
-        await RunCommandAsync("powershell.exe", "-NoProfile -Command \"Restart-Service bthserv -Force\"", isAdmin);
+        AppLogger.Error(
+            $"Bluetooth adapter {id} could not be re-enabled after disable (last exit code {enableCode}). " +
+            $"Manual recovery: run 'pnputil /enable-device \"{id}\"' as administrator or enable it in Device Manager.",
+            component: "BluetoothAdapterHelper");
         AppLogger.Warn(
-            $"蓝牙适配器 {id} 没能真正循环。重启 bthserv 不会让 BthPort 驱动重读参数，需要禁用/启用适配器或重启电脑。",
+            $"蓝牙适配器 {id} 在禁用后未能自动重新启用。请在设备管理器里重新启用蓝牙适配器，或运行 pnputil /enable-device \"{id}\"（管理员）。",
             "BluetoothAdapterHelper");
         return false;
     }
 
+    private static async Task<int> EnableAdapterWithRetriesAsync(string id, bool isAdmin)
+    {
+        int enableCode = -1;
+        for (int attempt = 1; attempt <= AdapterEnableRetryCount; attempt++)
+        {
+            enableCode = await RunCommandAsync("pnputil.exe", $"/enable-device \"{id}\"", isAdmin);
+            if (enableCode == 0) return 0;
+            AppLogger.Warn(
+                $"pnputil /enable-device attempt {attempt}/{AdapterEnableRetryCount} returned exit code {enableCode} for {id}.",
+                "BluetoothAdapterHelper");
+            if (attempt < AdapterEnableRetryCount) await DelayAsync(800);
+        }
+        return enableCode;
+    }
+
+    private static Task DelayAsync(int milliseconds) =>
+        DelayOverrideForTest?.Invoke(milliseconds) ?? Task.Delay(milliseconds);
+
     private static async Task<int> RunCommandAsync(string fileName, string args, bool isAdmin)
     {
+        if (CommandRunnerOverrideForTest is { } runner)
+        {
+            return await runner(fileName, args, isAdmin);
+        }
+
         try
         {
             var psi = new ProcessStartInfo

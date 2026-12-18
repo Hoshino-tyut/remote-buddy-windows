@@ -453,67 +453,11 @@
                                     </ItemsControl.ItemsPanel>
                                 </ItemsControl>
 
-                                <!-- Common phrases: opening the panel and editing it stay together,
-                                     typing a phrase directly is its own group. -->
-                                <Grid Margin="0,0,0,10"
-                                      Visibility="{Binding ShowPhraseActionRow, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-
-                                    <Grid Grid.Column="0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="Auto"/>
-                                        </Grid.ColumnDefinitions>
-                                        <ContentControl Grid.Column="0" Content="{Binding PhraseOpenOption}"
-                                                        ContentTemplate="{StaticResource ActionOptionTileTemplate}"
-                                                        Visibility="{Binding HasPhraseOpenOption, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                        <Button Grid.Column="1" Margin="6,0,0,0" Padding="16,7" VerticalAlignment="Stretch"
-                                                Command="{Binding OpenCommonPhrasesCommand}"
-                                                ToolTip="打开常用语页面，改常用语和按键分配"
-                                                AutomationProperties.Name="调整常用语">
-                                            <Button.Style>
-                                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                                    <Setter Property="Background" Value="{DynamicResource Palette_25272C}"/>
-                                                    <Setter Property="BorderBrush" Value="{DynamicResource Palette_3C4048}"/>
-                                                    <Setter Property="Foreground" Value="{DynamicResource SecondaryTextBrush}"/>
-                                                </Style>
-                                            </Button.Style>
-                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                <resources:Icon Kind="Edit" Size="13" Margin="0,0,6,0" VerticalAlignment="Center"
-                                                               Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                                <TextBlock Text="调整常用语" FontSize="12.5" VerticalAlignment="Center"
-                                                           Foreground="{DynamicResource SecondaryTextBrush}"/>
-                                            </StackPanel>
-                                        </Button>
-                                    </Grid>
-
-                                    <Border Grid.Column="1" Width="1" Height="20" Margin="12,0" VerticalAlignment="Center"
-                                            Background="{DynamicResource BorderColorBrush}"/>
-
-                                    <ContentControl Grid.Column="2" Content="{Binding PhraseSnippetOption}"
-                                                    ContentTemplate="{StaticResource ActionOptionTileTemplate}"
-                                                    Visibility="{Binding HasPhraseSnippetOption, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                                </Grid>
-
                                 <!-- Direct Passthrough Help Callout -->
                                 <Border Background="{DynamicResource Palette_1B2B3F}" BorderBrush="{DynamicResource Palette_2F5987}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10"
                                         Visibility="{Binding ShowDirectPassthroughHelp, Converter={StaticResource BoolToVisibilityConverter}}">
                                     <TextBlock Text="{Binding DirectPassthroughHelpText}"
                                                FontSize="12.5" Foreground="{DynamicResource Palette_A9D7FF}" TextWrapping="Wrap"/>
-                                </Border>
-
-                                <!-- Inline Editor: Text Snippet -->
-                                <Border Background="{DynamicResource Palette_23252A}" BorderBrush="{DynamicResource BorderColorBrush}" BorderThickness="1" CornerRadius="10" Padding="16" Margin="0,0,0,10"
-                                        Visibility="{Binding ShowTextSnippetEditor, Converter={StaticResource BoolToVisibilityConverter}}">
-                                    <StackPanel>
-                                        <TextBlock Text="要说的话" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryTextBrush}" Margin="0,0,0,6"/>
-                                        <TextBox Text="{Binding SnippetInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                                 AcceptsReturn="True" TextWrapping="Wrap" MinHeight="64" Padding="8,6"/>
-                                    </StackPanel>
                                 </Border>
 
                                 <!-- Inline Editor: Custom Shortcut -->

@@ -22,7 +22,8 @@ internal readonly record struct ElementFocus(
     uint ProcessId, string? RuntimeId, bool IsUnfocusedPane = false, bool IsFocusedEditor = false);
 
 public readonly record struct VoiceDelivery(
-    bool Inserted, VoiceFallbackStatus Fallback = VoiceFallbackStatus.NotNeeded, uint? CopiedSequence = null);
+    bool Inserted, VoiceFallbackStatus Fallback = VoiceFallbackStatus.NotNeeded, uint? CopiedSequence = null,
+    bool DirectTyped = false);
 
 public interface ICommonPhraseInserter
 {
@@ -47,12 +48,21 @@ internal enum ClipboardRestoreStatus
     Retry
 }
 
+internal enum ClipboardWriteFailure
+{
+    None,
+    Unavailable,
+    SequenceChanged,
+    SnapshotUnpreservable,
+    WriteFailed
+}
+
 internal interface IClipboardAccess
 {
     uint Sequence { get; }
     bool PrepareForWrite() => true;
     bool TryWriteTextWithSnapshot(string text, uint expectedSequence,
-        ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease);
+        ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease, out ClipboardWriteFailure failure);
     ClipboardRestoreStatus RestoreSnapshotIfUnchanged(ClipboardPasteLease lease, out uint sequence);
 }
 
@@ -76,6 +86,7 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
     private readonly Action<TimeSpan, Action> _scheduleRestore;
     private readonly Func<nint, bool> _activateTarget;
     private readonly Func<nint, bool> _isWindowValid;
+    private readonly Func<string, bool> _sendUnicodeText;
     private readonly TimeSpan _restoreDelay;
     private readonly object _pasteLock = new();
     private ClipboardPasteLease? _pendingRestore;
@@ -111,7 +122,8 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         Action<TimeSpan, Action> scheduleRestore,
         TimeSpan? restoreDelay = null,
         Func<nint, bool>? activateTarget = null,
-        Func<nint, bool>? isWindowValid = null)
+        Func<nint, bool>? isWindowValid = null,
+        Func<string, bool>? sendUnicodeText = null)
     {
         _clipboard = clipboard;
         _sendPasteShortcut = sendPasteShortcut;
@@ -120,6 +132,7 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         _scheduleRestore = scheduleRestore;
         _activateTarget = activateTarget ?? ActivateWindow;
         _isWindowValid = isWindowValid ?? IsWindow;
+        _sendUnicodeText = sendUnicodeText ?? NativeInputSender.SendUnicodeText;
         _restoreDelay = restoreDelay ?? DefaultRestoreDelay;
     }
 
@@ -194,7 +207,7 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
             if (!canPaste && !allowFallback)
                 return new(false, VoiceFallbackStatus.SkippedChanged);
 
-            bool written = _clipboard.TryWriteTextWithSnapshot(normalized, before, _pendingRestore, out var lease);
+            bool written = _clipboard.TryWriteTextWithSnapshot(normalized, before, _pendingRestore, out var lease, out var writeFailure);
             if (lease != null)
             {
                 _pendingRestore = lease;
@@ -203,6 +216,16 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
             if (!written || lease == null)
             {
                 if (lease != null) RestoreClipboard(lease, MaxRestoreRetries);
+                // 现有剪贴板内容无法安全快照（例如超大图片或特殊句柄格式）时，
+                // 不再直接失败：保持剪贴板原样，改用 SendInput 直接把文字打进目标窗口。
+                if (writeFailure == ClipboardWriteFailure.SnapshotUnpreservable &&
+                    voiceSequence != null && canPaste && expectedTarget != null &&
+                    EnsureTargetForeground(expectedTarget) &&
+                    _sendUnicodeText(normalized))
+                {
+                    AppLogger.Info("剪贴板内容无法完整快照，已改为直接输入文字，剪贴板保持原样", "CommonPhraseInserter");
+                    return new(true, DirectTyped: true);
+                }
                 AppLogger.Warn("Common phrase insertion aborted: failed to write text to clipboard", "CommonPhraseInserter");
                 return new(false, _clipboard.Sequence == before
                     ? VoiceFallbackStatus.Failed : VoiceFallbackStatus.SkippedChanged);
@@ -478,7 +501,9 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
     private const uint CF_PRIVATEFIRST = 0x0200;
     private const uint CF_GDIOBJLAST = 0x03FF;
     private const uint GMEM_MOVEABLE = 0x0002;
-    private const long MaxSnapshotBytes = 32L * 1024 * 1024;
+    // 手机截图/照片的 DIB + PNG 很容易超过原来的 32MB：一旦超限就会整句注入失败。
+    // 快照只保留到粘贴后的短暂还原窗口，128MB 足够覆盖常见大图。
+    private const long MaxSnapshotBytes = 128L * 1024 * 1024;
 
     private static readonly uint ExcludeMonitorFormat = RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing");
     private static readonly uint ClipboardHistoryFormat = RegisterClipboardFormatW("CanIncludeInClipboardHistory");
@@ -504,26 +529,33 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
     public bool PrepareForWrite() => GetValidOwnerHwnd() != 0;
 
     public bool TryWriteTextWithSnapshot(string text, uint expectedSequence,
-        ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease)
+        ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease, out ClipboardWriteFailure failure)
     {
         lease = null;
+        failure = ClipboardWriteFailure.None;
 
         nint ownerHwnd = Volatile.Read(ref _cachedOwnerHwnd);
         if (ownerHwnd == 0 || !IsWindow(ownerHwnd))
         {
             AppLogger.Warn("Clipboard write aborted: no valid application owner window handle", "CommonPhraseInserter");
+            failure = ClipboardWriteFailure.Unavailable;
             return false;
         }
 
         if (!TryOpenClipboardWithRetry(ownerHwnd))
         {
             AppLogger.Warn($"剪贴板写入中止：{ClipboardOpenRetries * ClipboardOpenRetryDelayMs}ms 内没能打开剪贴板，多半被别的程序占着", "CommonPhraseInserter");
+            failure = ClipboardWriteFailure.Unavailable;
             return false;
         }
         try
         {
             // 等待其他进程释放剪贴板期间可能已被用户改写，必须在打开之后再比较。
-            if (GetClipboardSequenceNumber() != expectedSequence) return false;
+            if (GetClipboardSequenceNumber() != expectedSequence)
+            {
+                failure = ClipboardWriteFailure.SequenceChanged;
+                return false;
+            }
             ClipboardSnapshot? snapshot;
             if (previousLease != null && previousLease.Sequence == GetClipboardSequenceNumber())
             {
@@ -531,15 +563,21 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
             }
             else if (!TryCaptureSnapshotLocked(out snapshot))
             {
-                // Refuse to clear clipboard formats that cannot be completely preserved.
-                AppLogger.Warn("剪贴板写入中止：现有内容无法完整保留，放弃清空", "CommonPhraseInserter");
+                // 完全没有可保存的格式：不清空剪贴板；上层会改用直接输入兜底。
+                AppLogger.Warn("剪贴板写入中止：现有内容无法保留，放弃清空", "CommonPhraseInserter");
+                failure = ClipboardWriteFailure.SnapshotUnpreservable;
                 return false;
             }
 
-            if (GetClipboardSequenceNumber() != expectedSequence) return false;
+            if (GetClipboardSequenceNumber() != expectedSequence)
+            {
+                failure = ClipboardWriteFailure.SequenceChanged;
+                return false;
+            }
             if (!EmptyClipboard())
             {
                 AppLogger.Warn("剪贴板写入中止：清空剪贴板失败", "CommonPhraseInserter");
+                failure = ClipboardWriteFailure.WriteFailed;
                 return false;
             }
             if (!TrySetUnicodeText(text))
@@ -549,6 +587,7 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
                 {
                     lease = new ClipboardPasteLease(snapshot, GetClipboardSequenceNumber());
                 }
+                failure = ClipboardWriteFailure.WriteFailed;
                 return false;
             }
 
@@ -668,7 +707,9 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
     internal static bool TryCaptureSnapshotFromFormats(
         IReadOnlyList<uint> formats,
         Func<uint, byte[]?> readFormatBytes,
-        out ClipboardSnapshot? snapshot)
+        out ClipboardSnapshot? snapshot,
+        long maxBytes = MaxSnapshotBytes,
+        Action<string>? reportSkipped = null)
     {
         snapshot = null;
         if (formats.Count == 0)
@@ -685,13 +726,23 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
         {
             if (fmt is CF_BITMAP or CF_PALETTE)
             {
-                if (hasDib) continue; // Windows synthesizes CF_BITMAP/CF_PALETTE from CF_DIB/CF_DIBV5.
-                return false;
+                // Windows synthesizes CF_BITMAP/CF_PALETTE from CF_DIB/CF_DIBV5.
+                if (hasDib) continue;
+                reportSkipped?.Invoke($"{ClipboardFormatLabel(fmt)}: 没有 DIB 可替代");
+                continue;
+            }
+
+            // CF_DIB 和 CF_DIBV5 是同一张位图的两个头版本，两份都存会让大图快照直接翻倍。
+            // 保留兼容面更广的 CF_DIB，省略 DIBV5 副本。
+            if (fmt == CF_DIBV5 && formats.Contains(CF_DIB))
+            {
+                continue;
             }
 
             if (IsUnsupportedHandleFormat(fmt))
             {
-                return false;
+                reportSkipped?.Invoke($"{ClipboardFormatLabel(fmt)}: 不支持保存该格式");
+                continue;
             }
 
             if ((DataObjectFormat != 0 && fmt == DataObjectFormat) ||
@@ -701,9 +752,15 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
             }
 
             byte[]? data = readFormatBytes(fmt);
-            if (data == null || data.Length == 0 || totalBytes + data.Length > MaxSnapshotBytes)
+            if (data == null || data.Length == 0)
             {
-                return false;
+                reportSkipped?.Invoke($"{ClipboardFormatLabel(fmt)}: 读取失败");
+                continue;
+            }
+            if (totalBytes + data.Length > maxBytes)
+            {
+                reportSkipped?.Invoke($"{ClipboardFormatLabel(fmt)}: {data.Length} 字节超出快照上限 {maxBytes}");
+                continue;
             }
 
             totalBytes += data.Length;
@@ -718,6 +775,20 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
         snapshot = new ClipboardSnapshot(entries);
         return true;
     }
+
+    private static string ClipboardFormatLabel(uint format) => format switch
+    {
+        CF_TEXT => "CF_TEXT",
+        CF_BITMAP => "CF_BITMAP",
+        CF_METAFILEPICT => "CF_METAFILEPICT",
+        CF_DIB => "CF_DIB",
+        CF_PALETTE => "CF_PALETTE",
+        CF_UNICODETEXT => "CF_UNICODETEXT",
+        CF_ENHMETAFILE => "CF_ENHMETAFILE",
+        CF_DIBV5 => "CF_DIBV5",
+        CF_OWNERDISPLAY => "CF_OWNERDISPLAY",
+        _ => $"0x{format:X}"
+    };
 
     private static bool TryCaptureSnapshotLocked(out ClipboardSnapshot? snapshot)
     {
@@ -735,7 +806,18 @@ internal sealed class Win32ClipboardAccess : IClipboardAccess
             formats.Add(fmt);
         }
 
-        return TryCaptureSnapshotFromFormats(formats, ReadClipboardFormatBytesLocked, out snapshot);
+        var skipped = new List<string>();
+        if (!TryCaptureSnapshotFromFormats(formats, ReadClipboardFormatBytesLocked, out snapshot, MaxSnapshotBytes, skipped.Add))
+        {
+            return false;
+        }
+        if (skipped.Count > 0)
+        {
+            AppLogger.Warn(
+                $"剪贴板快照已降级：以下格式无法完整保留，粘贴后不会还原：{string.Join("; ", skipped)}",
+                "CommonPhraseInserter");
+        }
+        return true;
     }
 
     private static bool IsUnsupportedHandleFormat(uint format) =>

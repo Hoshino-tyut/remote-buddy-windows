@@ -148,6 +148,16 @@ public sealed class NewRemoteProbeEtwCapture : IDisposable
             LastStartError = null;
             Configure(probeMarker, excludedAttributes);
 
+            // 与主按键抓包相同：清掉之前异常退出遗留的同前缀 ETW 会话，
+            // 避免它们占用 BthPort 提供者的启用资源。
+            int staleSessions = EtwStaleSessionCleaner.StopSessionsWithPrefixes(SessionNamePrefix);
+            if (staleSessions > 0)
+            {
+                AppLogger.Info(
+                    $"Stopped {staleSessions} stale probe ETW session(s) with prefix {SessionNamePrefix}",
+                    "NewRemoteProbeEtwCapture");
+            }
+
             using var process = Process.GetCurrentProcess();
             _sessionName = $"{SessionNamePrefix}S{process.SessionId}_P{process.Id}";
             int propSize = Marshal.SizeOf<EVENT_TRACE_PROPERTIES>() + 1024;

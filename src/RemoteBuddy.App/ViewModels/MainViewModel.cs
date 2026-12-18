@@ -131,13 +131,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
     private readonly Dictionary<ulong, Dictionary<(RemoteButton Button, bool Down), (long Time, InputSource Source)>> _dedup = new();
     private readonly Dictionary<(ulong Address, RemoteButton Button), bool> _buttonLogicalDown = new();
     private readonly Dictionary<(ulong Address, RemoteButton Button), HeldDirectPassthrough> _heldDirectPassthrough = new();
-    private readonly CommonPhraseStore _commonPhraseStore;
-    private readonly CommonPhraseRouting _commonPhraseRouting = new();
-    private bool _isCommonPhraseOverlayOpen;
-    private CommonPhraseTarget? _commonPhraseTarget;
-    private readonly HashSet<ulong> _voiceOverlayDismissHeld = new();
     internal ICommonPhraseInserter CommonPhraseInserterForTest { get; set; } = new WindowsCommonPhraseInserter();
-    internal nint CommonPhraseTargetWindowHandle => _commonPhraseTarget?.WindowHandle ?? 0;
     private readonly HashSet<ulong> _readyAddresses = new();
     private readonly Dictionary<IntPtr, ulong> _rawAddresses = new();
     private readonly HashSet<IntPtr> _nonTargetRawHandles = new();
@@ -195,13 +189,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         foreach (var key in _buttonLogicalDown.Keys.Where(k => k.Address == address).ToArray())
             _buttonLogicalDown.Remove(key);
         ReleaseHeldDirectPassthrough(address);
-        _voiceOverlayDismissHeld.Remove(address);
-        string phraseSource = GetPhraseRoutingSource(address);
-        if (string.Equals(_commonPhraseRouting.Owner, phraseSource, StringComparison.Ordinal))
-        {
-            CloseCommonPhraseOverlay();
-        }
-        _commonPhraseRouting.Reset(phraseSource);
     }
 
     private void ReleaseHeldDirectPassthrough(ulong? address)
@@ -276,7 +263,7 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 return;
             }
 
-            if (ActiveOnboardingVm != null || IsMappingPreviewSuppressed() || _isCommonPhraseOverlayOpen)
+            if (ActiveOnboardingVm != null || IsMappingPreviewSuppressed())
             {
                 ReleaseDirectPassthroughKey(entry.Address, entry.Button, clearLogicalDown: false, reason: "ui_interrupted");
                 return;
@@ -325,8 +312,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             (captured.ExecutablePath is not null &&
              string.Equals(captured.ExecutablePath, now.ExecutablePath, StringComparison.OrdinalIgnoreCase));
     }
-
-    private static string GetPhraseRoutingSource(ulong address) => $"hid:{address:X12}";
 
     [ObservableProperty]
     private string _currentTitle = "遥控搭子";
@@ -418,10 +403,8 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public GeneralViewModel GeneralVm { get; }
     public DevicesViewModel DevicesVm { get; }
     public MappingViewModel MappingVm { get; }
-    public CommonPhrasesViewModel CommonPhrasesVm { get; }
     public EnvironmentViewModel EnvironmentVm { get; }
     public AboutViewModel AboutVm { get; }
-    internal CommonPhraseStore CommonPhraseStore => _commonPhraseStore;
 
     private OnboardingViewModel? _activeOnboardingVm;
     public OnboardingViewModel? ActiveOnboardingVm
@@ -521,8 +504,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
     public event Action<long>? VoiceHudRecognizing;
     public event Action<VoiceHudResult>? VoiceHudSessionEnded;
     public event Action<float>? VoiceHudLevelChanged;
-    public event Action<RemoteModelType?, CommonPhraseStore>? RequestToggleCommonPhraseOverlay;
-    public event Action? RequestCloseCommonPhraseOverlay;
     public event Action? RequestActivateMainWindow;
 
     public MainViewModel(ConfigService configService, IBluetoothManager bluetoothManager)
@@ -538,8 +519,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         ActionFeedbackCenter = new ActionFeedbackCenter(
             hideAllFeedback: () => _configService.Current.HideAllActionFeedback,
             hideSuccessFeedback: () => _configService.Current.HideSuccessActionFeedback);
-        _commonPhraseStore = new CommonPhraseStore(
-            CommonPhraseStore.ResolveDefaultPathForConfigDirectory(_configService.ConfigFilePath));
         _voiceKeyGuard = new RemoteVoiceKeyGuard(
             () => _voiceKeyGuardOwnerAddress != 0 &&
                 _bluetoothManager.SessionState is BluetoothSessionState.Opening or BluetoothSessionState.Streaming or BluetoothSessionState.Draining);
@@ -547,7 +526,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         GeneralVm = new GeneralViewModel(_configService, _bluetoothManager, mode => RequestOpenWizard?.Invoke(mode), Navigate);
         DevicesVm = new DevicesViewModel(_configService, _bluetoothManager, mode => RequestOpenWizard?.Invoke(mode));
         MappingVm = new MappingViewModel(_configService, mode => RequestOpenWizard?.Invoke(mode), Navigate);
-        CommonPhrasesVm = new CommonPhrasesViewModel(_commonPhraseStore, () => MappingVm.SelectedDevice?.ModelType, () => Navigate("Mapping"));
         DevicesVm.DevicesChanged += OnDevicesChanged;
         EnvironmentVm = new EnvironmentViewModel(
             () => IsAdministratorForTest(),
@@ -1527,7 +1505,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 MappingVm.IsVoiceActive = false;
                 CurrentAudioLevel = 0;
                 ReleaseHeldVoiceShortcut();
-                CloseCommonPhraseOverlay();
             }
 
             if (address == 0 || !anyConnected || _voiceKeyGuardOwnerAddress == address)
@@ -1673,7 +1650,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
             if (_activeVoiceSession != null)
             {
                 ReleaseHeldVoiceShortcut();
-                CloseCommonPhraseOverlay();
             }
 
             UpdateVoiceKeyGuard();
@@ -1968,10 +1944,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         {
             MappingVm.LoadMappings();
         }
-        else if (value == "CommonPhrases")
-        {
-            CommonPhrasesVm.Refresh();
-        }
     }
 
     public void UpdateVoiceKeyGuard()
@@ -2213,36 +2185,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         deviceDedup[(button, isDown)] = (now, source);
         _buttonLogicalDown[(address, button)] = isDown;
         if (ActiveOnboardingVm == null) ShowMappingPress(button, isDown, sourceDevice);
-
-        string phraseSource = GetPhraseRoutingSource(address);
-        if (button == RemoteButton.Voice)
-        {
-            if (_isCommonPhraseOverlayOpen && isDown && string.Equals(_commonPhraseRouting.Owner, phraseSource, StringComparison.Ordinal))
-            {
-                _voiceOverlayDismissHeld.Add(address);
-                CloseCommonPhraseOverlay();
-                return;
-            }
-            if (!isDown && _voiceOverlayDismissHeld.Remove(address))
-            {
-                return;
-            }
-        }
-        if (_commonPhraseRouting.Claims(button, phraseSource))
-        {
-            var decision = _commonPhraseRouting.Handle(button, isDown, phraseSource);
-            switch (decision.Action)
-            {
-                case CommonPhraseRoutingAction.Insert:
-                    InsertCommonPhrase(decision.Button);
-                    return;
-                case CommonPhraseRoutingAction.Close:
-                    CloseCommonPhraseOverlay();
-                    return;
-                case CommonPhraseRoutingAction.Consumed:
-                    return;
-            }
-        }
 
         if (button == RemoteButton.Voice)
         {
@@ -2766,22 +2708,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
                 LogDispatch("toggle voice", true, reportSuccess: false);
                 break;
 
-            case ButtonAction.OpenCommonPhrases:
-                ToggleCommonPhraseOverlay(address);
-                LogDispatch("open common phrases", true, reportSuccess: false);
-                break;
-
-            case ButtonAction.TextSnippet:
-                if (string.IsNullOrEmpty(assignment.Text))
-                {
-                    ActionFeedbackCenter.RecordFailure(feedbackActionId, feedbackActionName, "还没填要说的话，去「按键映射」里重新填一下。");
-                }
-                else
-                {
-                    LogDispatch("text snippet", CommonPhraseInserterForTest.InsertText(assignment.Text));
-                }
-                break;
-
             case ButtonAction.OpenUrl:
                 LogDispatch("open url", WindowsApplicationLauncher.OpenUrl(assignment.Url, ReportLauncherFailure));
                 break;
@@ -2876,68 +2802,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    internal void ToggleCommonPhraseOverlay(ulong address)
-    {
-        string source = GetPhraseRoutingSource(address);
-        if (_isCommonPhraseOverlayOpen && string.Equals(_commonPhraseRouting.Owner, source, StringComparison.Ordinal))
-        {
-            CloseCommonPhraseOverlay();
-            return;
-        }
-
-        var target = CommonPhraseInserterForTest.CaptureTarget();
-        if (target == null)
-        {
-            CloseCommonPhraseOverlay();
-            AppLogger.Info($"Common phrase overlay skipped: no external foreground target (addr=0x{address:X12})", "MainViewModel");
-            return;
-        }
-
-        var dev = KnownRemotes().FirstOrDefault(d => d.BluetoothAddress == address) ?? MappingVm.SelectedDevice;
-        var model = dev?.ModelType;
-        var buttons = CommonPhraseStore.GetButtons(model);
-        if (buttons.Count == 0)
-        {
-            CloseCommonPhraseOverlay();
-            return;
-        }
-
-        _commonPhraseTarget = target;
-        _commonPhraseRouting.Open(source, buttons);
-        _isCommonPhraseOverlayOpen = true;
-        RequestToggleCommonPhraseOverlay?.Invoke(model, _commonPhraseStore);
-    }
-
-    public void CloseCommonPhraseOverlay()
-    {
-        _commonPhraseTarget = null;
-        if (!_isCommonPhraseOverlayOpen) return;
-        _isCommonPhraseOverlayOpen = false;
-        _commonPhraseRouting.Close();
-        RequestCloseCommonPhraseOverlay?.Invoke();
-    }
-
-    public void InsertCommonPhrase(RemoteButton button)
-    {
-        var target = _commonPhraseTarget;
-        var phrase = _commonPhraseStore.GetPhrase(button);
-        CloseCommonPhraseOverlay();
-        if (target == null || !CommonPhraseInserterForTest.IsTargetActive(target))
-        {
-            AppLogger.Info($"Common phrase insertion cancelled: foreground target changed before inserting {button}", "MainViewModel");
-            return;
-        }
-
-        if (phrase != null && !string.IsNullOrEmpty(phrase.InsertionText))
-        {
-            bool inserted = CommonPhraseInserterForTest.InsertText(phrase.InsertionText, target);
-            if (inserted)
-                ActionFeedbackCenter.RecordSuccess("common_phrase", "输入常用语");
-            else
-                ActionFeedbackCenter.RecordFailure("common_phrase", "输入常用语", "常用语没打进去。先把光标点进输入框再试。");
-        }
-    }
-
     [RelayCommand]
     public void Navigate(string pageName)
     {
@@ -2966,7 +2830,6 @@ public partial class MainViewModel : ObservableObject, IDisposable
         _chromecastButtonReceiver.Dispose();
 
         ReleaseHeldVoiceShortcut();
-        CloseCommonPhraseOverlay();
         _voiceKeyGuard.Dispose();
         ResetGestures();
         GeneralVm.PreferencesChanged -= OnGeneralPreferencesChanged;

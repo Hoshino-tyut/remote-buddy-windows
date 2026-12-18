@@ -18,6 +18,9 @@ public sealed class VoiceDeliveryTests
     private Func<bool> _paste = () => true;
     private int _pastes;
     private int _enters;
+    private string _typedText = string.Empty;
+    private int _typedCount;
+    private bool _typedOk = true;
 
     public VoiceDeliveryTests()
     {
@@ -25,7 +28,13 @@ public sealed class VoiceDeliveryTests
         _inserter = new WindowsCommonPhraseInserter(_clipboard,
             () => { _pastes++; return _paste(); },
             () => _target, _ => _focused, (_, restore) => _restores.Enqueue(restore),
-            activateTarget: _ => false, isWindowValid: _ => false);
+            activateTarget: _ => false, isWindowValid: _ => false,
+            sendUnicodeText: text =>
+            {
+                _typedCount++;
+                _typedText = text;
+                return _typedOk;
+            });
         _service = new LocalVoiceInputService(_inserter, () => "测试文本", () => { },
             () => { _enters++; return true; }, sendEnterAfterInsert: false, enterSettleDelay: TimeSpan.Zero);
     }
@@ -167,6 +176,33 @@ public sealed class VoiceDeliveryTests
     }
 
     [Fact]
+    public void SnapshotUnpreservableFallsBackToDirectTypingWithoutTouchingClipboard()
+    {
+        _clipboard.SnapshotUnpreservable = true;
+        var delivery = _inserter.InsertVoiceText("测试文本", _target, _inserter.ClipboardSequence);
+        Assert.True(delivery.Inserted);
+        Assert.True(delivery.DirectTyped);
+        Assert.Equal("测试文本", _typedText);
+        Assert.Equal(1, _typedCount);
+        Assert.Equal(0, _clipboard.Writes);
+        Assert.Equal("原内容", _clipboard.Text);
+        Assert.Equal(0, _pastes);
+    }
+
+    [Fact]
+    public void SnapshotUnpreservableWithTypingFailureReportsFailed()
+    {
+        _clipboard.SnapshotUnpreservable = true;
+        _typedOk = false;
+        var result = _service.EndSession(_service.BeginSession());
+        Assert.Equal(VoiceFallbackStatus.Failed, result.Fallback);
+        Assert.Equal(1, _typedCount);
+        Assert.Equal(0, _clipboard.Writes);
+        Assert.Equal("原内容", _clipboard.Text);
+        Assert.Equal(0, _pastes);
+    }
+
+    [Fact]
     public void OnlyDictationRetainsFailedPaste()
     {
         _paste = () => false;
@@ -197,6 +233,7 @@ public sealed class VoiceDeliveryTests
         public string Text { get; private set; } = "原内容";
         public int Writes { get; private set; }
         public bool Busy { get; set; }
+        public bool SnapshotUnpreservable { get; set; }
         public bool HasOwner { get; set; } = true;
         public bool PrepareForWrite() => HasOwner;
         public bool PartialRestoreOnce { get; set; }
@@ -211,11 +248,26 @@ public sealed class VoiceDeliveryTests
         }
 
         public bool TryWriteTextWithSnapshot(string text, uint expectedSequence,
-            ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease)
+            ClipboardPasteLease? previousLease, out ClipboardPasteLease? lease, out ClipboardWriteFailure failure)
         {
             lease = null;
+            failure = ClipboardWriteFailure.None;
             BeforeOpen?.Invoke();
-            if (Busy || expectedSequence != Sequence) return false;
+            if (Busy)
+            {
+                failure = ClipboardWriteFailure.Unavailable;
+                return false;
+            }
+            if (expectedSequence != Sequence)
+            {
+                failure = ClipboardWriteFailure.SequenceChanged;
+                return false;
+            }
+            if (SnapshotUnpreservable)
+            {
+                failure = ClipboardWriteFailure.SnapshotUnpreservable;
+                return false;
+            }
             if (previousLease?.Sequence != Sequence) _saved = Text;
             UserCopy(text);
             Writes++;

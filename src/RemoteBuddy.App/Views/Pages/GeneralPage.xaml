@@ -222,6 +222,14 @@
                         <TextBlock Style="{StaticResource Detail}" Text="{Binding GeneralVm.HotwordHintLine}" Margin="0,5,0,0"
                                    TextWrapping="Wrap" Foreground="{DynamicResource WarningTextBrush}"
                                    Visibility="{Binding GeneralVm.HotwordHintLine, Converter={StaticResource StringToVisibilityConverter}}"/>
+                        <Border Style="{StaticResource Rule}" Margin="0,15,0,12"/>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Click="OpenSpeechLearning" Content="管理" Margin="10,0,0,0" AutomationProperties.Name="管理场景词库与纠错"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Style="{StaticResource Label}" FontWeight="SemiBold" Text="场景词库与纠错"/>
+                                <TextBlock Style="{StaticResource Detail}" Margin="0,4,0,0" Text="按应用选词，记住你确认的改法。" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
                     </StackPanel>
                 </Border>
                 <Border Grid.Row="2" Grid.Column="2" Style="{StaticResource Panel}">

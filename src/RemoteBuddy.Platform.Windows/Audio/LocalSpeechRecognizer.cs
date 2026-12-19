@@ -99,6 +99,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
     private int _faultNotified;
 
     private readonly Action? _onFaulted;
+    private readonly QwenSpeechClient? _qwen;
 
     public LocalSpeechRecognizer(LocalSpeechRecognizerOptions options)
     {
@@ -161,6 +162,8 @@ public sealed class LocalSpeechRecognizer : IDisposable
         }
         _recognizer = recognizer;
         HotwordsEnabled = useHotwords;
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "qwen-worker.py")))
+            _qwen = new QwenSpeechClient(options.Hotwords);
     }
 
     /// <summary>
@@ -308,7 +311,9 @@ public sealed class LocalSpeechRecognizer : IDisposable
 
         public bool IsFaulted => _faulted;
 
-        public string Recognize()
+        public string Recognize() => Recognize([]);
+
+        public string Recognize(IReadOnlyList<string> preferredTerms)
         {
             if (Interlocked.Exchange(ref _recognized, 1) != 0)
             {
@@ -321,7 +326,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
                 // 同一个引擎同时只跑一路解码。原本这里是裸调用，两路进来就是未定义行为。
                 lock (owner._decodeGate)
                 {
-                    text = owner.DecodeInChunks(recognizer, samples);
+                    text = owner.DecodeInChunks(recognizer, samples, preferredTerms);
                 }
 
                 _faulted = owner.IsFaulted;
@@ -359,13 +364,13 @@ public sealed class LocalSpeechRecognizer : IDisposable
     /// 中途某一段把原生层崩掉时，已经解出来的字照旧返回 —— 用户说了一分钟，
     /// 前面几十秒的内容没道理跟着一起丢。故障标记同步置上，上层据此重建引擎。
     /// </summary>
-    private string DecodeInChunks(SherpaOnnx.OfflineRecognizer recognizer, float[] samples)
+    private string DecodeInChunks(SherpaOnnx.OfflineRecognizer recognizer, float[] samples, IReadOnlyList<string> preferredTerms)
     {
         if (samples.Length <= ChunkSamples)
         {
             try
             {
-                return DecodeOnce(recognizer, samples);
+                return DecodePreferred(recognizer, samples, preferredTerms);
             }
             catch (Exception ex) when (IsNativeFault(ex))
             {
@@ -379,7 +384,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
         {
             try
             {
-                text.Append(DecodeOnce(recognizer, samples.AsSpan(offset, length).ToArray()));
+                text.Append(DecodePreferred(recognizer, samples.AsSpan(offset, length).ToArray(), preferredTerms));
             }
             catch (Exception ex) when (IsNativeFault(ex))
             {
@@ -401,6 +406,16 @@ public sealed class LocalSpeechRecognizer : IDisposable
         {
             yield return (offset, Math.Min(ChunkSamples, totalSamples - offset));
         }
+    }
+
+    private string DecodePreferred(SherpaOnnx.OfflineRecognizer recognizer, float[] samples, IReadOnlyList<string> preferredTerms)
+    {
+        if (_qwen != null && !IsEssentiallySilent(samples))
+        {
+            string text = NormalizeRecognizedText(_qwen.TryDecode(samples, preferredTerms));
+            if (text.Length > 0) return text;
+        }
+        return DecodeOnce(recognizer, samples);
     }
 
     private static string DecodeOnce(SherpaOnnx.OfflineRecognizer recognizer, float[] samples)
@@ -505,7 +520,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
 
         if (pending is not null)
         {
-            lock (_decodeGate) pending.Dispose();
+            lock (_decodeGate) { _qwen?.Dispose(); pending.Dispose(); }
         }
     }
 
@@ -537,7 +552,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
     {
         if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
 
-        IReadOnlyList<TextAtom> atoms = SplitAtoms(raw.Trim());
+        IReadOnlyList<TextAtom> atoms = SplitAtoms(ModelVersionFormatter.Format(raw.Trim()));
 
         var sb = new StringBuilder(raw.Length);
         int index = 0;
@@ -898,7 +913,7 @@ public sealed class LocalSpeechRecognizer : IDisposable
 
         if (pending is not null)
         {
-            lock (_decodeGate) pending.Dispose();
+            lock (_decodeGate) { _qwen?.Dispose(); pending.Dispose(); }
         }
     }
 }

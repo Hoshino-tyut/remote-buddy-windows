@@ -820,8 +820,10 @@ public partial class App : Application
         failures.AddRange(LayOutWindow("检测遥控器", () => new NewRemoteProbeWindow(), size));
         failures.AddRange(LayOutWindow("操作反馈", () => new ActionFeedbackWindow(), size));
         failures.AddRange(LayOutWindow("语音浮层", () => new VoiceHudWindow(), size));
+        failures.AddRange(LayOutWindow("场景词库与纠错", () => new SpeechLearningWindow(), size));
         failures.AddRange(LayOutWindow("下载模型", () => new ModelDownloadWindow(), size));
         RemoteBuddy.App.Resources.UiTheme.Apply(this, dark: true);
+        failures.AddRange(LayOutWindow("深色场景词库与纠错", () => new SpeechLearningWindow(), size));
         failures.AddRange(LayOutWindow("深色主窗口", () => new MainWindow(), size));
         failures.AddRange(LayOutWindow("深色首次引导", () => new OnboardingWindow(), size));
         failures.AddRange(LayOutWindow("深色检测遥控器", () => new NewRemoteProbeWindow(), size));

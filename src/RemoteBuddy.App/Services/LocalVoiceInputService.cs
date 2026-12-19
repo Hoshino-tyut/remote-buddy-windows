@@ -99,6 +99,7 @@ public sealed class VoiceInputSession
         SessionId = sessionId;
         TriggerMode = triggerMode;
         Target = target;
+        Scene = SceneVocabulary.Capture(target);
         ClipboardSequence = clipboardSequence;
         PressTicks = pressTicks;
     }
@@ -112,6 +113,7 @@ public sealed class VoiceInputSession
     internal LocalVoiceInputService Owner => _owner;
 
     internal CommonPhraseTarget? Target { get; }
+    internal SpeechScene Scene { get; }
     internal uint ClipboardSequence { get; }
 
     internal long PressTicks { get; }
@@ -473,6 +475,7 @@ public sealed class LocalVoiceInputService
         bool faultedAtRecognition = false;
         ISpeechRecognition? capture = null;
         long decodeStart = Stopwatch.GetTimestamp();
+        var plan = SpeechPersonalization.Current.Plan(session.Scene);
 
         try
         {
@@ -481,7 +484,7 @@ public sealed class LocalVoiceInputService
                 capture = session.TakeCaptureForRecognition();
                 if (capture is not null)
                 {
-                    text = capture.Recognize();
+                    text = capture.Recognize(plan.Terms);
                     emptyReason = capture.EmptyReason;
                     faultedAtRecognition = capture.IsFaulted;
                 }
@@ -514,6 +517,7 @@ public sealed class LocalVoiceInputService
             capture?.Dispose();
         }
 
+        text = plan.Apply(text);
         int decodeMs = ElapsedMs(decodeStart, Stopwatch.GetTimestamp());
         RecordRecognizedText(session, text);
 
@@ -530,6 +534,10 @@ public sealed class LocalVoiceInputService
             return (new VoiceInputResult(string.Empty, VoiceInputOutcome.NoSpeech, false, emptyReason), decodeMs, 0);
         }
 
+        bool latest;
+        lock (_sync) latest = ReferenceEquals(_latestSession, session);
+        if (latest) SpeechPersonalization.Current.Remember(text, session.Scene);
+        AppLogger.Info($"听写场景={session.Scene}，优先词数={plan.Terms.Length}", "LocalVoiceInput");
         // 只记长度不记内容：转写文本属于用户口述内容，写进日志就会随「复制诊断」外泄。
         AppLogger.Info($"语音识别完成，共 {text.Length} 字", "LocalVoiceInput");
 

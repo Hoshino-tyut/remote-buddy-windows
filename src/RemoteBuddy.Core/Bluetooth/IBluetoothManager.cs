@@ -56,6 +56,7 @@ public interface ISpeechRecognition : IDisposable
 {
     /// <summary>对这份快照做识别，返回文字；没识别出来时为空字符串。</summary>
     string Recognize();
+    string Recognize(IReadOnlyList<string> preferredTerms) => Recognize();
 
     /// <summary>这份快照没出字时的原因；有文字时为 <see cref="SpeechEmptyReason.None"/>。</summary>
     SpeechEmptyReason EmptyReason { get; }

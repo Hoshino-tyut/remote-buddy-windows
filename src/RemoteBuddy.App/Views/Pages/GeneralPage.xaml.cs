@@ -11,4 +11,10 @@ public partial class GeneralPage : UserControl
     {
         InitializeComponent();
     }
+
+    private void OpenSpeechLearning(object sender, System.Windows.RoutedEventArgs e)
+    {
+        var dialog = new SpeechLearningWindow { Owner = System.Windows.Window.GetWindow(this) };
+        dialog.ShowDialog();
+    }
 }

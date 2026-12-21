@@ -330,7 +330,7 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         }
 
         return CaptureFocus(new CommonPhraseTarget(hwnd, pid, focusHwnd, null),
-            () => ReadElementFocus(inspectControl: true), IsNativeTargetActive);
+            () => ReadElementFocus(focusHwnd, inspectControl: true), IsNativeTargetActive);
     }
 
     internal static CommonPhraseTarget? CaptureFocus(CommonPhraseTarget target,
@@ -382,7 +382,9 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
     {
         if (!IsNativeTargetActive(target)) return false;
         if (target.FocusedElementRuntimeId == null) return true;
-        return MatchesFocus(target, ReadElementFocus()) && IsNativeTargetActive(target);
+        return MatchesFocus(target, ReadElementFocus(target.FocusedControlHandle,
+            inspectControl: target.PendingEditorId != null || target.FocusedElementRuntimeId.StartsWith("caret:", StringComparison.Ordinal))) &&
+            IsNativeTargetActive(target);
     }
 
     internal static bool MatchesFocus(CommonPhraseTarget target, ElementFocus current)
@@ -416,7 +418,49 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
         return true;
     }
 
-    private static ElementFocus ReadElementFocus(bool inspectControl = false)
+    internal static ElementFocus CaretEditor(ElementFocus pane, uint editorPid, string? editorId,
+        bool writable, bool password, bool containsCaret)
+    {
+        if (!pane.IsUnfocusedPane || pane.ProcessId == 0 || pane.ProcessId != editorPid ||
+            pane.RuntimeId == null || string.IsNullOrEmpty(editorId) || !writable || password || !containsCaret)
+            return pane;
+        return new ElementFocus(editorPid, $"caret:{pane.RuntimeId}:{editorId}", IsFocusedEditor: true);
+    }
+
+    // Some rendered controls report the host pane as focused, while the OS caret
+    // is inside a child Edit. Never infer the destination from the mouse or the
+    // presence of a single editor. Recheck the same relationship before paste.
+    private static ElementFocus ReadCaretEditor(ElementFocus pane, nint focusHwnd)
+    {
+        if (focusHwnd == 0) return pane;
+        uint thread = GetWindowThreadProcessId(focusHwnd, out uint owner);
+        var info = new GUITHREADINFO { cbSize = (uint)Marshal.SizeOf<GUITHREADINFO>() };
+        if (thread == 0 || owner != pane.ProcessId || !GetGUIThreadInfo(thread, ref info) ||
+            info.hwndFocus != focusHwnd || info.hwndCaret != focusHwnd ||
+            info.rcCaret.Bottom <= info.rcCaret.Top) return pane;
+        var origin = new POINT { X = info.rcCaret.Left, Y = info.rcCaret.Top };
+        if (!ClientToScreen(focusHwnd, ref origin)) return pane;
+        var point = new System.Windows.Point(origin.X, origin.Y);
+        var request = new CacheRequest();
+        request.Add(AutomationElement.ControlTypeProperty);
+        request.Add(AutomationElement.IsEnabledProperty);
+        request.Add(AutomationElement.IsOffscreenProperty);
+        request.Add(AutomationElement.ProcessIdProperty);
+        request.Add(AutomationElement.IsPasswordProperty);
+        request.Add(AutomationElement.BoundingRectangleProperty);
+        request.Add(ValuePattern.IsReadOnlyProperty);
+        using var scope = request.Activate();
+        var editor = AutomationElement.FromPoint(point);
+        if (editor == null) return pane;
+        var item = editor.Cached;
+        if (item.ControlType != ControlType.Edit || !item.IsEnabled || item.IsOffscreen) return pane;
+        int[]? id = editor.GetRuntimeId();
+        return CaretEditor(pane, (uint)item.ProcessId, id is { Length: > 0 } ? string.Join('.', id) : null,
+            editor.GetCachedPropertyValue(ValuePattern.IsReadOnlyProperty, true) is false,
+            item.IsPassword, item.BoundingRectangle.Contains(point));
+    }
+
+    private static ElementFocus ReadElementFocus(nint focusHwnd, bool inspectControl)
     {
         ElementFocus result = default;
         try
@@ -431,7 +475,12 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
             var item = focused.Current;
             var type = item.ControlType;
             if (type == ControlType.Pane)
-                return result with { IsUnfocusedPane = !item.HasKeyboardFocus };
+            {
+                result = result with { IsUnfocusedPane = !item.HasKeyboardFocus };
+                if (result.IsUnfocusedPane && item.NativeWindowHandle == focusHwnd)
+                    return ReadCaretEditor(result, focusHwnd);
+                return result;
+            }
             if (type == ControlType.Edit || type == ControlType.Document || type == ControlType.ComboBox)
                 return result with { IsFocusedEditor = item.HasKeyboardFocus && !item.IsPassword };
             return result;
@@ -443,6 +492,12 @@ public sealed class WindowsCommonPhraseInserter : ICommonPhraseInserter
             return result;
         }
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct POINT { public int X, Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint hwnd, ref POINT point);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT

@@ -44,6 +44,36 @@ public sealed class VoiceTargetTests
     }
 
     [Fact]
+    public async Task StableCaretInsideWritableEditorResolvesUnfocusedPane()
+    {
+        _current = WindowsCommonPhraseInserter.CaretEditor(Pane, 42, "draft", true, false, true);
+        Assert.True(_current.IsFocusedEditor);
+        Assert.True((await Dictate(Pane, _current)).IsInserted);
+        Assert.Equal(1, _pastes);
+    }
+
+    [Theory]
+    [InlineData(43, "draft", true, false, true)]
+    [InlineData(42, null, true, false, true)]
+    [InlineData(42, "draft", false, false, true)]
+    [InlineData(42, "draft", true, true, true)]
+    [InlineData(42, "draft", true, false, false)]
+    public void InvalidCaretDoesNotResolvePane(int pid, string? id, bool writable, bool password, bool inside)
+    {
+        Assert.Equal(Pane, WindowsCommonPhraseInserter.CaretEditor(Pane, (uint)pid, id, writable, password, inside));
+    }
+
+    [Fact]
+    public async Task MovingCaretToOtherEditorOrLosingCaretBlocksPaste()
+    {
+        var draft = WindowsCommonPhraseInserter.CaretEditor(Pane, 42, "draft", true, false, true);
+        _current = WindowsCommonPhraseInserter.CaretEditor(Pane, 42, "search", true, false, true);
+        AssertFallback(await Dictate(draft, _current));
+        _current = Pane;
+        AssertFallback(await Dictate(Pane, draft));
+    }
+
+    [Fact]
     public async Task ColdPaneResolvesToEditorBeforeRelease()
     {
         var result = await Dictate(Pane, Editor);

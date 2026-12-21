@@ -14,12 +14,21 @@ internal sealed class QwenSpeechClient : IDisposable
     private readonly object _gate = new();
     private readonly string[] _hotwords;
     private NamedPipeClientStream? _pipe;
-    private bool _starting;
+    private CancellationTokenSource? _starting;
     private bool _disposed;
-    private long _retryAfter;
+    private readonly QwenAvailability _availability = new();
+    private readonly Timer _monitor;
+    private readonly Func<SpeechMemory> _readMemory;
+    private readonly Action<string> _launch;
+    private bool _paused;
 
     public QwenSpeechClient(IEnumerable<string> hotwords)
+        : this(hotwords, SpeechMemory.Read, LaunchWorker) { }
+
+    internal QwenSpeechClient(IEnumerable<string> hotwords, Func<SpeechMemory> readMemory, Action<string> launch)
     {
+        _readMemory = readMemory;
+        _launch = launch;
         string path = Path.Combine(AppContext.BaseDirectory, "qwen-terms.txt");
         string[] extra = [];
         try { if (File.Exists(path)) extra = File.ReadAllLines(path); }
@@ -28,7 +37,8 @@ internal sealed class QwenSpeechClient : IDisposable
             AppLogger.Warn("Qwen 附加词表不可用，继续使用原热词", "SpeechRecognizer");
         }
         _hotwords = [..extra, ..hotwords];
-        lock (_gate) StartLocked();
+        _monitor = new Timer(_ => CheckResources(), null, 5000, 5000);
+        CheckResources();
     }
 
     internal static string BuildContext(IEnumerable<string> words)
@@ -45,47 +55,88 @@ internal sealed class QwenSpeechClient : IDisposable
         return sb.ToString();
     }
 
-    private void StartLocked()
+    internal void CheckResources()
     {
-        if (_disposed || _starting || Environment.TickCount64 < _retryAfter) return;
-        _starting = true;
-        _ = Task.Run(ConnectAsync);
+        if (!Monitor.TryEnter(_gate)) return;
+        try { UpdateLocked(); }
+        finally { Monitor.Exit(_gate); }
     }
 
-    private async Task ConnectAsync()
+    private void UpdateLocked()
+    {
+        if (_disposed || _starting?.IsCancellationRequested == true) return;
+        var free = _readMemory();
+        if (!_availability.Allow(free, _pipe != null || _starting != null, Environment.TickCount64))
+        {
+            _starting?.Cancel();
+            _pipe?.Dispose(); // EOF lets the private worker exit, including while idle.
+            _pipe = null;
+            if (!_paused)
+                AppLogger.Info($"Qwen3-ASR 暂停，使用 Zipformer，可用内存 {free.RamMiB} MiB，提交余量 {free.CommitMiB} MiB", "SpeechRecognizer");
+            _paused = true;
+            return;
+        }
+        if (_pipe != null || _starting != null) return;
+        _paused = false;
+        var start = _starting = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        _ = Task.Run(() => ConnectAsync(start));
+    }
+
+    private static void LaunchWorker(string token)
+    {
+        // The scheduled task has no trigger and runs as the interactive user, not as administrator.
+        dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
+        scheduler.Connect();
+        scheduler.GetFolder(@"\").GetTask("RemoteBuddy-QwenASR").Run(token);
+    }
+
+    private async Task ConnectAsync(CancellationTokenSource timeout)
     {
         string token = Guid.NewGuid().ToString("N");
         NamedPipeClientStream? pipe = null;
         try
         {
-            // The scheduled task has no trigger and runs as the interactive user, not as administrator.
-            dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
-            scheduler.Connect();
-            scheduler.GetFolder(@"\").GetTask("RemoteBuddy-QwenASR").Run(token);
+            timeout.Token.ThrowIfCancellationRequested();
+            _launch(token);
             pipe = new NamedPipeClientStream(".", "RemoteBuddyQwen_" + token, PipeDirection.InOut,
                 PipeOptions.Asynchronous, TokenImpersonationLevel.Anonymous);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             await pipe.ConnectAsync(timeout.Token).ConfigureAwait(false);
             pipe.ReadMode = PipeTransmissionMode.Message;
             if (await ReadAsync(pipe, timeout.Token).ConfigureAwait(false) != "ready") throw new IOException();
             lock (_gate)
             {
-                if (_disposed) return;
+                if (_disposed || _paused) return;
+                timeout.Token.ThrowIfCancellationRequested();
                 _pipe = pipe;
                 pipe = null;
+                _starting = null;
                 AppLogger.Info("Qwen3-ASR 已就绪，按实际时长编码", "SpeechRecognizer");
             }
         }
         catch (Exception ex)
         {
-            AppLogger.Warn($"Qwen3-ASR 未就绪，继续使用 Zipformer ({ex.GetType().Name})", "SpeechRecognizer");
-            lock (_gate) _retryAfter = Environment.TickCount64 + 30000;
+            lock (_gate)
+            {
+                if (_disposed || _paused) return;
+                PauseLocked(ex);
+            }
         }
         finally
         {
             pipe?.Dispose();
-            lock (_gate) _starting = false;
+            lock (_gate)
+            {
+                if (_starting == timeout) _starting = null;
+                timeout.Dispose();
+            }
         }
+    }
+
+    private void PauseLocked(Exception ex)
+    {
+        int seconds = _availability.Failed(Environment.TickCount64, ex is OperationCanceledException);
+        _paused = true;
+        AppLogger.Warn($"Qwen3-ASR 失败，使用 Zipformer，{seconds} 秒后可重试 ({ex.GetType().Name})", "SpeechRecognizer");
     }
 
     private static async Task<string> ReadAsync(NamedPipeClientStream pipe, CancellationToken token)
@@ -111,7 +162,8 @@ internal sealed class QwenSpeechClient : IDisposable
         lock (_gate)
         {
             if (_disposed) return null;
-            if (_pipe == null) { StartLocked(); return null; }
+            UpdateLocked();
+            if (_pipe == null) return null;
             try
             {
                 var watch = Stopwatch.StartNew();
@@ -124,15 +176,15 @@ internal sealed class QwenSpeechClient : IDisposable
                     AppLogger.Warn("Qwen3-ASR 无有效转写，改用 Zipformer", "SpeechRecognizer");
                     return null;
                 }
+                _availability.Succeeded();
                 AppLogger.Info($"Qwen3-ASR 解码完成，音频 {samples.Length / 16}ms，耗时 {watch.ElapsedMilliseconds}ms", "SpeechRecognizer");
                 return text;
             }
             catch (Exception ex)
             {
-                AppLogger.Warn($"Qwen3-ASR 解码失败，改用 Zipformer ({ex.GetType().Name})", "SpeechRecognizer");
+                PauseLocked(ex);
                 _pipe.Dispose();
                 _pipe = null;
-                StartLocked();
                 return null;
             }
         }
@@ -143,6 +195,8 @@ internal sealed class QwenSpeechClient : IDisposable
         lock (_gate)
         {
             _disposed = true;
+            _monitor.Dispose();
+            _starting?.Cancel();
             _pipe?.Dispose();
             _pipe = null;
         }
